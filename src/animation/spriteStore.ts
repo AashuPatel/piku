@@ -41,6 +41,12 @@ export class SpriteStore {
     return Boolean(list && list.length > 0);
   }
 
+  /** Returns true only when the state is loaded AND at least one sprite decoded cleanly. */
+  public hasValidFrames(state: AnimationStateName): boolean {
+    const list = this.frames.get(state);
+    return Boolean(list && list.some((bmp) => bmp !== null));
+  }
+
   public async ensureStateLoaded(state: AnimationStateName): Promise<void> {
     if (this.disposed || !(state in this.manifest.states)) return;
     if (this.hasStateLoaded(state)) return;

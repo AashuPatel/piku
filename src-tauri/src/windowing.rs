@@ -1488,7 +1488,7 @@ pub fn close_panel(app: &AppHandle) {
 }
 
 pub fn open_bubble(app: &AppHandle, text: &str) {
-    close_bubble(app);
+    close_bubble_window_only(app);
 
     let encoded = percent_encode_query(text);
     let url = format!("index.html?window=bubble&text={encoded}");
@@ -1517,10 +1517,19 @@ pub fn open_bubble(app: &AppHandle, text: &str) {
     }
 }
 
-pub fn close_bubble(app: &AppHandle) {
+fn close_bubble_window_only(app: &AppHandle) {
     if let Some(bubble) = app.get_webview_window("bubble") {
         let _ = bubble.destroy();
     }
+}
+
+pub fn close_bubble(app: &AppHandle) {
+    {
+        let state = app.state::<AppState>();
+        let mut g = state.0.lock().expect("AppState mutex poisoned");
+        g.bubble_seq = g.bubble_seq.wrapping_add(1);
+    }
+    close_bubble_window_only(app);
 }
 
 fn percent_encode_query(input: &str) -> String {

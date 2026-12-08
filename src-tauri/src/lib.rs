@@ -7,6 +7,7 @@ mod tracking;
 mod tray;
 mod windowing;
 
+use chrono::{Local, Timelike};
 use state::AppState;
 use tauri::{Emitter, Manager, RunEvent, WindowEvent};
 
@@ -29,9 +30,16 @@ pub fn run() {
                 let g = s.0.lock().expect("AppState mutex poisoned");
                 (g.tracking_paused, g.pet_visible)
             };
+            let initial_hint = if paused {
+                "paused"
+            } else if tracking::tracker_core::is_late_night_hour(Local::now().hour()) {
+                "late_night"
+            } else {
+                "active"
+            };
             let _ = handle.emit(
                 "pet:state-hint",
-                serde_json::json!({ "kind": if paused { "paused" } else { "active" } }),
+                serde_json::json!({ "kind": initial_hint }),
             );
             let _ = handle.emit(
                 "pet:visibility-changed",
@@ -69,6 +77,7 @@ pub fn run() {
             commands::close_panel,
             commands::resize_panel,
             commands::show_bubble,
+            commands::dismiss_bubble,
             commands::get_today_summary,
             commands::get_day_detail,
             commands::get_week_summary,

@@ -35,7 +35,7 @@ Piku lives quietly on your Windows desktop—above your wallpaper, behind your w
   <tr>
     <td align="center" valign="middle">
       <img src="assets/screenshots/desktop-pet.png" alt="Piku sitting on the Windows desktop" width="220" /><br /><br />
-      <img src="assets/demo/piku-demo.gif" alt="Piku idle, blink, wave, and happy animations" width="150" />
+      <img src="assets/demo/piku-demo.gif" alt="Piku v0.2.0 hand-illustrated idle, blink, wave, happy, tea, late-night, and sleep animations" width="168" />
     </td>
     <td align="center" valign="middle">
       <img src="assets/screenshots/today.png" alt="Piku Today screen-time summary" width="320" />
@@ -61,11 +61,11 @@ Piku lives quietly on your Windows desktop—above your wallpaper, behind your w
 
 - **Lightweight desktop companion** — Transparent, non-activating desktop-layer pet that never steals focus or clutters Alt+Tab and the taskbar.
 - **Automatic foreground tracking** — Quietly records active Windows applications, including UWP/packaged apps, while excluding the desktop, taskbar, and Windows shell overlays.
-- **Accurate idle & lock handling** — Detects locked screens and rolls back inactive idle tails cleanly across periodic SQLite flushes so away time is not credited.
-- **Today summary** — Click Piku to check your total time today and your most visited applications with cached native icons.
+- **Accurate idle & lock handling** — Piku yawns and falls asleep after 2 minutes of inactivity; screen-time tracking detects locked screens and rolls back inactive idle tails cleanly across periodic SQLite flushes so away time is not credited.
+- **Today summary** — Click Piku to check your total time today and your most visited applications with cached native icons and cozy empty/error illustrations.
 - **Day, Week & Month history** — Explore your 24-hour daily rhythm, 7-day breakdown, and monthly activity heatmap.
-- **Animated Piku character** — Timer-driven sprite animations (`idle`, `blink`, `sleep`, `wave`, `happy`, `click`) with optional cozy speech bubbles.
-- **Customizable & unobtrusive** — Drag Piku anywhere on your desktop, pick Small / Normal / Large size, pause tracking anytime, or hide Piku from the system tray.
+- **24 hand-illustrated Piku animations** — Phased, timer-driven sprite animations (`144` frames) with smooth breathing, automatic late-night blanket mode (`10 PM – 5 AM` local time), silent periodic loops every 20–30 minutes, and persistent cozy speech bubbles (`17` moments, every 40–60 minutes) that stay until you hover or click Piku (or auto-vanish after 30 minutes).
+- **Customizable & unobtrusive** — Drag Piku anywhere on your desktop (steady drag pose), pick Small / Normal / Large size, launch on startup (enabled by default on fresh installs), pause tracking anytime, or hide Piku from the system tray.
 - **Local SQLite storage** — All history and preferences stay on your PC with WAL mode, integrity checks, and validated rolling local backups. No account or cloud dependency.
 
 ---
@@ -101,7 +101,7 @@ flowchart TD
 
 - **Active app identification:** Samples the active foreground window once per second via Win32 APIs, resolves UWP child processes hosted under `ApplicationFrameHost.exe`, and reads friendly display names from local PE metadata.
 - **Normalization & exclusions:** Lowercases and sanitizes executable identities and excludes Piku itself, lock/login screens, Windows shell/search/input overlays, and Explorer desktop/taskbar chrome (while still tracking real File Explorer windows).
-- **Idle detection & rollback:** Tracks system inactivity via `GetLastInputInfo`. When idle crosses the 300-second threshold, Piku deducts the inactive tail both from memory and transactionally from already-flushed SQLite rows—clamping safely at `0`.
+- **Idle detection & rollback:** Tracks system inactivity via `GetLastInputInfo`. Piku visually yawns and enters `sleep` at 2 minutes of inactivity; when idle crosses the 300-second screen-time threshold, Piku deducts the inactive tail both from memory and transactionally from already-flushed SQLite rows—clamping safely at `0`.
 - **Hourly buckets & flushing:** Splits active intervals cleanly across local hour and midnight boundaries, flushing every 30 seconds as well as on app switch, idle, lock, pause, or shutdown under a serialized `flush_lock`.
 - **Recovery & local backups:** Uses SQLite WAL mode, runs `PRAGMA wal_checkpoint(TRUNCATE)` and creates validated `VACUUM INTO` rolling snapshots (`bak.1`, `bak.2`) on clean shutdown, and quarantines corrupted database sets before restoring from backup.
 
@@ -210,7 +210,7 @@ See [docs/building-from-source.md](docs/building-from-source.md) for full develo
 ## Roadmap
 
 **Implemented (v0.2.0 Beta)**
-- Transparent Windows desktop-layer pet with 24 hand-illustrated animations (144 frames), smooth drag & position persistence, yawn-to-sleep, late-night blanket state, ambient moments, and tray controls
+- Transparent Windows desktop-layer pet with 24 hand-illustrated animations (`144` frames), phased lifecycles, steady static drag & position persistence, 2-minute yawn-to-sleep, automatic `10 PM – 5 AM` late-night blanket mode, silent periodic loops, persistent speech bubbles with mouse acknowledgement, updated v0.2.0 app/installer/tray icons, and tray controls
 - Accurate 1 Hz foreground & UWP tracking with shell exclusions and live idle-tail rollback
 - Today summary, Day/Week/Month history views (with empty/error illustrations), and Preferences
 - Local SQLite WAL storage, flush serialization, shutdown checkpoints, rolling backups, and corruption quarantine

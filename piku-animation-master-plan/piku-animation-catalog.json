@@ -1,0 +1,718 @@
+{
+  "schema_version": "1.0.0",
+  "document": "Piku Animation Catalog",
+  "purpose": "Design and asset source of truth for Piku's 24 existing animations.",
+  "principles": [
+    "Piku spends most of its time in idle; reactions are occasional and meaningful.",
+    "Do not force every animation into the same frame count or lifecycle.",
+    "Define key poses, timing and frame counts per animation, then validate visually.",
+    "Preserve Piku's established identity, proportions, palette, outlines and transparency.",
+    "Reuse the existing sprite store, animation controller and scheduler."
+  ],
+  "asset_status_values": [
+    "planned",
+    "generated",
+    "extracted",
+    "integrated",
+    "validated"
+  ],
+  "frame_count_policy": "null means not specified yet. Decide frame counts from the motion; six frames is not a universal requirement.",
+  "animations": [
+    {
+      "id": "idle",
+      "display_name": "Idle",
+      "category": "base_state",
+      "purpose": "Default quiet presence; almost imperceptible breathing and leaf sway.",
+      "behavior_type": "continuous_loop",
+      "trigger_summary": "Always when no higher-priority state is active.",
+      "phases": {
+        "loop": {
+          "frame_count": 6,
+          "playback": "repeat",
+          "seamless_loop_required": true,
+          "description": "Default quiet presence; almost imperceptible breathing and leaf sway."
+        }
+      },
+      "design_direction": "Default quiet presence; almost imperceptible breathing and leaf sway.",
+      "asset": {
+        "directory": "public/assets/character/piku/idle/",
+        "status": "validated",
+        "frame_naming": "frame_{index:02d}.png",
+        "notes": "Verify actual filenames and current manifest before modifying paths."
+      }
+    },
+    {
+      "id": "blink",
+      "display_name": "Blink",
+      "category": "interaction",
+      "purpose": "Natural blink with stable face alignment.",
+      "behavior_type": "one_shot",
+      "trigger_summary": "Occasionally while idle.",
+      "phases": {
+        "play": {
+          "frame_count": null,
+          "playback": "once",
+          "seamless_loop_required": false,
+          "description": "Natural blink with stable face alignment."
+        }
+      },
+      "design_direction": "Natural blink with stable face alignment.",
+      "asset": {
+        "directory": "public/assets/character/piku/blink/",
+        "status": "validated",
+        "frame_naming": "frame_{index:02d}.png",
+        "notes": "Verify actual filenames and current manifest before modifying paths."
+      }
+    },
+    {
+      "id": "wave",
+      "display_name": "Wave",
+      "category": "interaction",
+      "purpose": "Brief greeting; return naturally.",
+      "behavior_type": "enter_play_exit",
+      "trigger_summary": "Greeting panel or explicit greeting.",
+      "phases": {
+        "enter": {
+          "frame_count": null,
+          "playback": "once",
+          "seamless_loop_required": false,
+          "description": "Brief greeting; return naturally."
+        },
+        "play": {
+          "frame_count": null,
+          "playback": "once",
+          "seamless_loop_required": false,
+          "description": "Brief greeting; return naturally."
+        },
+        "exit": {
+          "frame_count": null,
+          "playback": "once",
+          "seamless_loop_required": false,
+          "description": "Brief greeting; return naturally."
+        }
+      },
+      "design_direction": "Brief greeting; return naturally.",
+      "asset": {
+        "directory": "public/assets/character/piku/wave/",
+        "status": "validated",
+        "frame_naming": "frame_{index:02d}.png",
+        "notes": "Verify actual filenames and current manifest before modifying paths."
+      }
+    },
+    {
+      "id": "happy",
+      "display_name": "Happy",
+      "category": "emotion",
+      "purpose": "Short, warm positive reaction.",
+      "behavior_type": "one_shot",
+      "trigger_summary": "Explicit positive event or rare ambient selection.",
+      "phases": {
+        "play": {
+          "frame_count": null,
+          "playback": "once",
+          "seamless_loop_required": false,
+          "description": "Short, warm positive reaction."
+        }
+      },
+      "design_direction": "Short, warm positive reaction.",
+      "asset": {
+        "directory": "public/assets/character/piku/happy/",
+        "status": "validated",
+        "frame_naming": "frame_{index:02d}.png",
+        "notes": "Verify actual filenames and current manifest before modifying paths."
+      }
+    },
+    {
+      "id": "sleep",
+      "display_name": "Sleep",
+      "category": "base_state",
+      "purpose": "Settle, breathe gently while asleep, then wake naturally.",
+      "behavior_type": "enter_loop_exit",
+      "trigger_summary": "Inactivity threshold or tracking pause.",
+      "phases": {
+        "enter": {
+          "frame_count": null,
+          "playback": "once",
+          "seamless_loop_required": false,
+          "description": "Settle, breathe gently while asleep, then wake naturally."
+        },
+        "loop": {
+          "frame_count": null,
+          "playback": "repeat",
+          "seamless_loop_required": true,
+          "description": "Settle, breathe gently while asleep, then wake naturally."
+        },
+        "exit": {
+          "frame_count": null,
+          "playback": "once",
+          "seamless_loop_required": false,
+          "description": "Settle, breathe gently while asleep, then wake naturally."
+        }
+      },
+      "design_direction": "Settle, breathe gently while asleep, then wake naturally.",
+      "asset": {
+        "directory": "public/assets/character/piku/sleep/",
+        "status": "validated",
+        "frame_naming": "frame_{index:02d}.png",
+        "notes": "Verify actual filenames and current manifest before modifying paths."
+      }
+    },
+    {
+      "id": "click_reaction",
+      "display_name": "Click Reaction",
+      "category": "interaction",
+      "purpose": "Brief acknowledgement of direct click.",
+      "behavior_type": "one_shot_recovery",
+      "trigger_summary": "User clicks Piku.",
+      "phases": {
+        "play": {
+          "frame_count": null,
+          "playback": "once",
+          "seamless_loop_required": false,
+          "description": "Brief acknowledgement of direct click."
+        },
+        "recovery": {
+          "frame_count": null,
+          "playback": "once",
+          "seamless_loop_required": false,
+          "description": "Brief acknowledgement of direct click."
+        }
+      },
+      "design_direction": "Brief acknowledgement of direct click.",
+      "asset": {
+        "directory": "public/assets/character/piku/click_reaction/",
+        "status": "validated",
+        "frame_naming": "frame_{index:02d}.png",
+        "notes": "Verify actual filenames and current manifest before modifying paths."
+      }
+    },
+    {
+      "id": "peek",
+      "display_name": "Peek",
+      "category": "ambient_moment",
+      "purpose": "Tiny playful peek.",
+      "behavior_type": "one_shot_recovery",
+      "trigger_summary": "Eligible ambient selection.",
+      "phases": {
+        "play": {
+          "frame_count": null,
+          "playback": "once",
+          "seamless_loop_required": false,
+          "description": "Tiny playful peek."
+        },
+        "recovery": {
+          "frame_count": null,
+          "playback": "once",
+          "seamless_loop_required": false,
+          "description": "Tiny playful peek."
+        }
+      },
+      "design_direction": "Tiny playful peek.",
+      "asset": {
+        "directory": "public/assets/character/piku/peek/",
+        "status": "validated",
+        "frame_naming": "frame_{index:02d}.png",
+        "notes": "Verify actual filenames and current manifest before modifying paths."
+      }
+    },
+    {
+      "id": "cloud",
+      "display_name": "Cloud",
+      "category": "ambient_moment",
+      "purpose": "Calm whimsical cloud moment.",
+      "behavior_type": "one_shot_recovery",
+      "trigger_summary": "Eligible ambient selection.",
+      "phases": {
+        "play": {
+          "frame_count": null,
+          "playback": "once",
+          "seamless_loop_required": false,
+          "description": "Calm whimsical cloud moment."
+        },
+        "recovery": {
+          "frame_count": null,
+          "playback": "once",
+          "seamless_loop_required": false,
+          "description": "Calm whimsical cloud moment."
+        }
+      },
+      "design_direction": "Calm whimsical cloud moment.",
+      "asset": {
+        "directory": "public/assets/character/piku/cloud/",
+        "status": "validated",
+        "frame_naming": "frame_{index:02d}.png",
+        "notes": "Verify actual filenames and current manifest before modifying paths."
+      }
+    },
+    {
+      "id": "snack",
+      "display_name": "Snack",
+      "category": "activity",
+      "purpose": "Enter snack pose, small eating loop, finish.",
+      "behavior_type": "enter_loop_exit",
+      "trigger_summary": "Rare ambient selection.",
+      "phases": {
+        "enter": {
+          "frame_count": null,
+          "playback": "once",
+          "seamless_loop_required": false,
+          "description": "Enter snack pose, small eating loop, finish."
+        },
+        "loop": {
+          "frame_count": null,
+          "playback": "repeat",
+          "seamless_loop_required": true,
+          "description": "Enter snack pose, small eating loop, finish."
+        },
+        "exit": {
+          "frame_count": null,
+          "playback": "once",
+          "seamless_loop_required": false,
+          "description": "Enter snack pose, small eating loop, finish."
+        }
+      },
+      "design_direction": "Enter snack pose, small eating loop, finish.",
+      "asset": {
+        "directory": "public/assets/character/piku/snack/",
+        "status": "validated",
+        "frame_naming": "frame_{index:02d}.png",
+        "notes": "Verify actual filenames and current manifest before modifying paths."
+      }
+    },
+    {
+      "id": "tea",
+      "display_name": "Tea",
+      "category": "activity",
+      "purpose": "Bring cup into pose, subtle sip/hold, lower cup.",
+      "behavior_type": "enter_loop_exit",
+      "trigger_summary": "Rare ambient selection.",
+      "phases": {
+        "enter": {
+          "frame_count": null,
+          "playback": "once",
+          "seamless_loop_required": false,
+          "description": "Bring cup into pose, subtle sip/hold, lower cup."
+        },
+        "loop": {
+          "frame_count": null,
+          "playback": "repeat",
+          "seamless_loop_required": true,
+          "description": "Bring cup into pose, subtle sip/hold, lower cup."
+        },
+        "exit": {
+          "frame_count": null,
+          "playback": "once",
+          "seamless_loop_required": false,
+          "description": "Bring cup into pose, subtle sip/hold, lower cup."
+        }
+      },
+      "design_direction": "Bring cup into pose, subtle sip/hold, lower cup.",
+      "asset": {
+        "directory": "public/assets/character/piku/tea/",
+        "status": "validated",
+        "frame_naming": "frame_{index:02d}.png",
+        "notes": "Verify actual filenames and current manifest before modifying paths."
+      }
+    },
+    {
+      "id": "stretch",
+      "display_name": "Stretch",
+      "category": "activity",
+      "purpose": "Short physical stretch and relaxed recovery.",
+      "behavior_type": "enter_play_recovery",
+      "trigger_summary": "Occasionally, potentially after long active period.",
+      "phases": {
+        "enter": {
+          "frame_count": null,
+          "playback": "once",
+          "seamless_loop_required": false,
+          "description": "Short physical stretch and relaxed recovery."
+        },
+        "play": {
+          "frame_count": null,
+          "playback": "once",
+          "seamless_loop_required": false,
+          "description": "Short physical stretch and relaxed recovery."
+        },
+        "recovery": {
+          "frame_count": null,
+          "playback": "once",
+          "seamless_loop_required": false,
+          "description": "Short physical stretch and relaxed recovery."
+        }
+      },
+      "design_direction": "Short physical stretch and relaxed recovery.",
+      "asset": {
+        "directory": "public/assets/character/piku/stretch/",
+        "status": "validated",
+        "frame_naming": "frame_{index:02d}.png",
+        "notes": "Verify actual filenames and current manifest before modifying paths."
+      }
+    },
+    {
+      "id": "working",
+      "display_name": "Working",
+      "category": "activity",
+      "purpose": "Quiet working-alongside-you pose.",
+      "behavior_type": "enter_loop_exit",
+      "trigger_summary": "Only with deliberate selection or reliable context.",
+      "phases": {
+        "enter": {
+          "frame_count": null,
+          "playback": "once",
+          "seamless_loop_required": false,
+          "description": "Quiet working-alongside-you pose."
+        },
+        "loop": {
+          "frame_count": null,
+          "playback": "repeat",
+          "seamless_loop_required": true,
+          "description": "Quiet working-alongside-you pose."
+        },
+        "exit": {
+          "frame_count": null,
+          "playback": "once",
+          "seamless_loop_required": false,
+          "description": "Quiet working-alongside-you pose."
+        }
+      },
+      "design_direction": "Quiet working-alongside-you pose.",
+      "asset": {
+        "directory": "public/assets/character/piku/working/",
+        "status": "validated",
+        "frame_naming": "frame_{index:02d}.png",
+        "notes": "Verify actual filenames and current manifest before modifying paths."
+      }
+    },
+    {
+      "id": "break",
+      "display_name": "Break",
+      "category": "activity",
+      "purpose": "Brief relaxed break moment; not a demand.",
+      "behavior_type": "one_shot_recovery",
+      "trigger_summary": "Eligible ambient selection.",
+      "phases": {
+        "play": {
+          "frame_count": null,
+          "playback": "once",
+          "seamless_loop_required": false,
+          "description": "Brief relaxed break moment; not a demand."
+        },
+        "recovery": {
+          "frame_count": null,
+          "playback": "once",
+          "seamless_loop_required": false,
+          "description": "Brief relaxed break moment; not a demand."
+        }
+      },
+      "design_direction": "Brief relaxed break moment; not a demand.",
+      "asset": {
+        "directory": "public/assets/character/piku/break/",
+        "status": "validated",
+        "frame_naming": "frame_{index:02d}.png",
+        "notes": "Verify actual filenames and current manifest before modifying paths."
+      }
+    },
+    {
+      "id": "focused",
+      "display_name": "Focused",
+      "category": "activity",
+      "purpose": "Subtle focused pose; no productivity judgement.",
+      "behavior_type": "hold_or_loop",
+      "trigger_summary": "Deliberate or contextual selection.",
+      "phases": {
+        "hold_or_loop": {
+          "frame_count": null,
+          "playback": "repeat",
+          "seamless_loop_required": true,
+          "description": "Subtle focused pose; no productivity judgement."
+        }
+      },
+      "design_direction": "Subtle focused pose; no productivity judgement.",
+      "asset": {
+        "directory": "public/assets/character/piku/focused/",
+        "status": "validated",
+        "frame_naming": "frame_{index:02d}.png",
+        "notes": "Verify actual filenames and current manifest before modifying paths."
+      }
+    },
+    {
+      "id": "thinking",
+      "display_name": "Thinking",
+      "category": "emotion",
+      "purpose": "Brief thoughtful expression.",
+      "behavior_type": "one_shot_recovery",
+      "trigger_summary": "Rare ambient selection or explicit event.",
+      "phases": {
+        "play": {
+          "frame_count": null,
+          "playback": "once",
+          "seamless_loop_required": false,
+          "description": "Brief thoughtful expression."
+        },
+        "recovery": {
+          "frame_count": null,
+          "playback": "once",
+          "seamless_loop_required": false,
+          "description": "Brief thoughtful expression."
+        }
+      },
+      "design_direction": "Brief thoughtful expression.",
+      "asset": {
+        "directory": "public/assets/character/piku/thinking/",
+        "status": "validated",
+        "frame_naming": "frame_{index:02d}.png",
+        "notes": "Verify actual filenames and current manifest before modifying paths."
+      }
+    },
+    {
+      "id": "curious",
+      "display_name": "Curious",
+      "category": "emotion",
+      "purpose": "Brief readable curiosity.",
+      "behavior_type": "one_shot_recovery",
+      "trigger_summary": "Rare ambient selection or explicit event.",
+      "phases": {
+        "play": {
+          "frame_count": null,
+          "playback": "once",
+          "seamless_loop_required": false,
+          "description": "Brief readable curiosity."
+        },
+        "recovery": {
+          "frame_count": null,
+          "playback": "once",
+          "seamless_loop_required": false,
+          "description": "Brief readable curiosity."
+        }
+      },
+      "design_direction": "Brief readable curiosity.",
+      "asset": {
+        "directory": "public/assets/character/piku/curious/",
+        "status": "validated",
+        "frame_naming": "frame_{index:02d}.png",
+        "notes": "Verify actual filenames and current manifest before modifying paths."
+      }
+    },
+    {
+      "id": "content",
+      "display_name": "Content",
+      "category": "emotion",
+      "purpose": "Quietly content, near-idle movement.",
+      "behavior_type": "hold_or_loop",
+      "trigger_summary": "Rare ambient selection.",
+      "phases": {
+        "hold_or_loop": {
+          "frame_count": null,
+          "playback": "repeat",
+          "seamless_loop_required": true,
+          "description": "Quietly content, near-idle movement."
+        }
+      },
+      "design_direction": "Quietly content, near-idle movement.",
+      "asset": {
+        "directory": "public/assets/character/piku/content/",
+        "status": "validated",
+        "frame_naming": "frame_{index:02d}.png",
+        "notes": "Verify actual filenames and current manifest before modifying paths."
+      }
+    },
+    {
+      "id": "blush",
+      "display_name": "Blush",
+      "category": "emotion",
+      "purpose": "Short shy expression; stable facial features.",
+      "behavior_type": "one_shot_recovery",
+      "trigger_summary": "Rare ambient selection or explicit event.",
+      "phases": {
+        "play": {
+          "frame_count": null,
+          "playback": "once",
+          "seamless_loop_required": false,
+          "description": "Short shy expression; stable facial features."
+        },
+        "recovery": {
+          "frame_count": null,
+          "playback": "once",
+          "seamless_loop_required": false,
+          "description": "Short shy expression; stable facial features."
+        }
+      },
+      "design_direction": "Short shy expression; stable facial features.",
+      "asset": {
+        "directory": "public/assets/character/piku/blush/",
+        "status": "validated",
+        "frame_naming": "frame_{index:02d}.png",
+        "notes": "Verify actual filenames and current manifest before modifying paths."
+      }
+    },
+    {
+      "id": "excited",
+      "display_name": "Excited",
+      "category": "emotion",
+      "purpose": "Brief burst of excitement; more energetic than happy.",
+      "behavior_type": "enter_play_recovery",
+      "trigger_summary": "Rare positive event.",
+      "phases": {
+        "enter": {
+          "frame_count": null,
+          "playback": "once",
+          "seamless_loop_required": false,
+          "description": "Brief burst of excitement; more energetic than happy."
+        },
+        "play": {
+          "frame_count": null,
+          "playback": "once",
+          "seamless_loop_required": false,
+          "description": "Brief burst of excitement; more energetic than happy."
+        },
+        "recovery": {
+          "frame_count": null,
+          "playback": "once",
+          "seamless_loop_required": false,
+          "description": "Brief burst of excitement; more energetic than happy."
+        }
+      },
+      "design_direction": "Brief burst of excitement; more energetic than happy.",
+      "asset": {
+        "directory": "public/assets/character/piku/excited/",
+        "status": "validated",
+        "frame_naming": "frame_{index:02d}.png",
+        "notes": "Verify actual filenames and current manifest before modifying paths."
+      }
+    },
+    {
+      "id": "celebration",
+      "display_name": "Celebration",
+      "category": "emotion",
+      "purpose": "Small, brief celebratory cheer.",
+      "behavior_type": "enter_play_exit",
+      "trigger_summary": "Meaningful positive event; not frequent random feedback.",
+      "phases": {
+        "enter": {
+          "frame_count": null,
+          "playback": "once",
+          "seamless_loop_required": false,
+          "description": "Small, brief celebratory cheer."
+        },
+        "play": {
+          "frame_count": null,
+          "playback": "once",
+          "seamless_loop_required": false,
+          "description": "Small, brief celebratory cheer."
+        },
+        "exit": {
+          "frame_count": null,
+          "playback": "once",
+          "seamless_loop_required": false,
+          "description": "Small, brief celebratory cheer."
+        }
+      },
+      "design_direction": "Small, brief celebratory cheer.",
+      "asset": {
+        "directory": "public/assets/character/piku/celebration/",
+        "status": "validated",
+        "frame_naming": "frame_{index:02d}.png",
+        "notes": "Verify actual filenames and current manifest before modifying paths."
+      }
+    },
+    {
+      "id": "surprised",
+      "display_name": "Surprised",
+      "category": "emotion",
+      "purpose": "Quick surprised expression then settle.",
+      "behavior_type": "one_shot_recovery",
+      "trigger_summary": "Explicit event or rare ambient selection.",
+      "phases": {
+        "play": {
+          "frame_count": null,
+          "playback": "once",
+          "seamless_loop_required": false,
+          "description": "Quick surprised expression then settle."
+        },
+        "recovery": {
+          "frame_count": null,
+          "playback": "once",
+          "seamless_loop_required": false,
+          "description": "Quick surprised expression then settle."
+        }
+      },
+      "design_direction": "Quick surprised expression then settle.",
+      "asset": {
+        "directory": "public/assets/character/piku/surprised/",
+        "status": "validated",
+        "frame_naming": "frame_{index:02d}.png",
+        "notes": "Verify actual filenames and current manifest before modifying paths."
+      }
+    },
+    {
+      "id": "yawn",
+      "display_name": "Yawn",
+      "category": "transition",
+      "purpose": "Sleep transition cue; completes into sleep entry.",
+      "behavior_type": "one_shot",
+      "trigger_summary": "Immediately before sleep entry.",
+      "phases": {
+        "play": {
+          "frame_count": null,
+          "playback": "once",
+          "seamless_loop_required": false,
+          "description": "Sleep transition cue; completes into sleep entry."
+        }
+      },
+      "design_direction": "Sleep transition cue; completes into sleep entry.",
+      "asset": {
+        "directory": "public/assets/character/piku/yawn/",
+        "status": "validated",
+        "frame_naming": "frame_{index:02d}.png",
+        "notes": "Verify actual filenames and current manifest before modifying paths."
+      }
+    },
+    {
+      "id": "drag",
+      "display_name": "Drag",
+      "category": "interaction",
+      "purpose": "One stable frame while dragging; no looping.",
+      "behavior_type": "static_hold",
+      "trigger_summary": "Pointer drag begins; restore captured state on release.",
+      "phases": {
+        "hold": {
+          "frame_count": 1,
+          "playback": "hold",
+          "seamless_loop_required": false,
+          "description": "One stable frame while dragging; no looping."
+        }
+      },
+      "design_direction": "One stable frame while dragging; no looping.",
+      "asset": {
+        "directory": "public/assets/character/piku/drag/drag_03.png",
+        "status": "integrated",
+        "frame_naming": "frame_{index:02d}.png",
+        "notes": "Verify actual filenames and current manifest before modifying paths."
+      }
+    },
+    {
+      "id": "late_night",
+      "display_name": "Late Night",
+      "category": "ambient_moment",
+      "purpose": "Subtle sustained late-night mood.",
+      "behavior_type": "hold_or_loop",
+      "trigger_summary": "Only when configured local-time rule selects it.",
+      "phases": {
+        "hold_or_loop": {
+          "frame_count": null,
+          "playback": "repeat",
+          "seamless_loop_required": true,
+          "description": "Subtle sustained late-night mood."
+        }
+      },
+      "design_direction": "Subtle sustained late-night mood.",
+      "asset": {
+        "directory": "public/assets/character/piku/late_night/",
+        "status": "validated",
+        "frame_naming": "frame_{index:02d}.png",
+        "notes": "Verify actual filenames and current manifest before modifying paths."
+      }
+    }
+  ]
+}

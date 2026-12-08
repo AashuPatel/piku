@@ -47,10 +47,21 @@ impl WindowsProbe {
         }
     }
 
-    pub fn sample(&mut self, idle_threshold_secs: u64) -> ForegroundSample {
+    pub fn idle_secs(&self) -> u64 {
+        #[cfg(windows)]
+        {
+            idle_duration_secs()
+        }
         #[cfg(not(windows))]
         {
-            let _ = idle_threshold_secs;
+            0
+        }
+    }
+
+    pub fn sample_with_idle(&mut self, idle_threshold_secs: u64, idle_secs: u64) -> ForegroundSample {
+        #[cfg(not(windows))]
+        {
+            let _ = (idle_threshold_secs, idle_secs);
             return ForegroundSample::None;
         }
 
@@ -60,7 +71,6 @@ impl WindowsProbe {
                 return ForegroundSample::Locked;
             }
 
-            let idle_secs = idle_duration_secs();
             if idle_secs >= idle_threshold_secs {
                 return ForegroundSample::Idle { idle_secs };
             }

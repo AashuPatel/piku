@@ -93,7 +93,8 @@ pub async fn show_bubble(app: AppHandle, text: String, duration_ms: Option<u64>)
     windowing::open_bubble(&app, &text);
 
     let handle = app.clone();
-    let wait_ms = duration_ms.unwrap_or(4500).clamp(1200, 10000);
+    // Allow up to 30 minutes for persistent bubble messages awaiting user acknowledgement.
+    let wait_ms = duration_ms.unwrap_or(4500).clamp(1200, 30 * 60 * 1000);
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(wait_ms));
         let is_latest = {
@@ -121,6 +122,44 @@ pub async fn show_bubble(app: AppHandle, text: String, duration_ms: Option<u64>)
                     windowing::close_bubble(&destroy_handle);
                 });
             }
+        }
+    });
+}
+
+#[tauri::command]
+pub async fn dismiss_bubble(app: AppHandle) {
+    let seq = {
+        let state = app.state::<AppState>();
+        let mut g = state.0.lock().expect("AppState mutex poisoned");
+        g.bubble_seq = g.bubble_seq.wrapping_add(1);
+        g.bubble_seq
+    };
+
+    if app.get_webview_window("bubble").is_none() {
+        return;
+    }
+
+    let _ = app.emit(
+        "bubble:update",
+        BubblePayload {
+            text: String::new(),
+            visible: false,
+        },
+    );
+
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(240));
+        let still_latest = {
+            let state = handle.state::<AppState>();
+            let g = state.0.lock().expect("AppState mutex poisoned");
+            g.bubble_seq == seq
+        };
+        if still_latest {
+            let destroy_handle = handle.clone();
+            let _ = handle.run_on_main_thread(move || {
+                windowing::close_bubble(&destroy_handle);
+            });
         }
     });
 }

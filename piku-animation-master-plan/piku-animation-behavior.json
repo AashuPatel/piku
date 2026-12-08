@@ -1,0 +1,120 @@
+{
+  "schema_version": "1.0.0",
+  "document": "Piku Animation Behavior Policy",
+  "purpose": "Defines selection, priority, frequency and interruption behaviour.",
+  "personality": {
+    "core_rule": "Piku should feel quietly alive, not constantly perform for attention.",
+    "idle_is_normal_existence": true,
+    "ambient_moments_are_occasional": true,
+    "no_nagging": true,
+    "no_productivity_scoring": true,
+    "no_notification_like_behavior": true
+  },
+  "priority_order_high_to_low": [
+    {
+      "priority": 100,
+      "class": "direct_interaction",
+      "examples": [
+        "drag",
+        "click_reaction"
+      ]
+    },
+    {
+      "priority": 90,
+      "class": "system_state",
+      "examples": [
+        "sleep",
+        "paused"
+      ]
+    },
+    {
+      "priority": 70,
+      "class": "explicit_reaction",
+      "examples": [
+        "wave",
+        "happy",
+        "surprised"
+      ]
+    },
+    {
+      "priority": 40,
+      "class": "ambient_moment",
+      "examples": [
+        "peek",
+        "cloud",
+        "tea",
+        "snack",
+        "stretch"
+      ]
+    },
+    {
+      "priority": 0,
+      "class": "idle",
+      "examples": [
+        "idle",
+        "blink"
+      ],
+      "fallback": true
+    }
+  ],
+  "global_rules": {
+    "one_primary_animation_at_a_time": true,
+    "idle_is_fallback": true,
+    "never_repeat_same_ambient_moment_consecutively": true,
+    "ambient_moments_must_not_interrupt_user_interaction": true,
+    "ambient_moments_must_not_interrupt_sleep_or_pause": true,
+    "preserve_previous_state_after_temporary_interaction": true,
+    "missing_asset_fallback": "idle",
+    "avoid_unnecessary_restarts": true
+  },
+  "ambient_scheduler": {
+    "enabled_by_preference": "cute_moments",
+    "existing_interval_seconds": {
+      "min": 240,
+      "max": 480,
+      "status": "verify_against_current_code"
+    },
+    "eligibility": [
+      "tracking_active",
+      "not_dragging",
+      "not_sleeping",
+      "not_paused",
+      "no_higher_priority_animation",
+      "pet_window_ready"
+    ],
+    "selection": "Choose an eligible moment; silence/idle is valid and preferred over forcing an animation.",
+    "cooldowns": {
+      "per_animation_seconds": null,
+      "global_seconds": null,
+      "status": "tune_after_native_observation"
+    }
+  },
+  "interruption_policy": {
+    "one_shots": "Normally finish safely; urgent direct interaction may interrupt immediately.",
+    "sustained_loops": "Prefer finish current loop before exit unless direct interaction/system state requires immediate response.",
+    "during_enter": "Cancel safely and transition to highest-priority request; never play stale enter frames.",
+    "during_exit": "Higher-priority request may replace exit; prevent stale callbacks restoring obsolete state.",
+    "same_animation_requested_again": "Do not restart unless explicitly configured.",
+    "drag": {
+      "on_start": "Capture current state, then show the static drag frame.",
+      "while_dragging": "Hold drag_03.png; do not loop all six drag frames.",
+      "on_release": "Re-check system state, then restore the correct valid state."
+    }
+  },
+  "state_resolution": {
+    "precedence": [
+      "direct_interaction",
+      "system_state",
+      "explicit_reaction",
+      "ambient_moment",
+      "idle"
+    ],
+    "restore_state_validation": "Re-check current system conditions before restoring captured state; paused/sleep must win over stale idle."
+  },
+  "open_decisions": [
+    "Set per-animation cooldowns after observing real desktop usage.",
+    "Confirm local-time window and timezone handling for late_night.",
+    "Confirm whether working/focused are ambient, manually triggered, or based on reliable app context.",
+    "Treat existing 4–8 minute ambient cadence as a value to verify, not a permanent design rule."
+  ]
+}

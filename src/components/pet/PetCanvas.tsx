@@ -12,6 +12,7 @@ interface PetCanvasProps {
   onPointerMove?: React.PointerEventHandler<HTMLCanvasElement>;
   onPointerUp?: React.PointerEventHandler<HTMLCanvasElement>;
   onPointerCancel?: React.PointerEventHandler<HTMLCanvasElement>;
+  onPointerLeave?: React.PointerEventHandler<HTMLCanvasElement>;
 }
 
 /**
@@ -69,6 +70,7 @@ export function PetCanvas({
   onPointerMove,
   onPointerUp,
   onPointerCancel,
+  onPointerLeave,
 }: PetCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const overlayRef = useRef(showDevOverlay);
@@ -138,10 +140,15 @@ export function PetCanvas({
         ctx.lineTo(size, anchorY);
         ctx.stroke();
 
-        // Compact state/frame debug label
-        const label = `${snap.state} ${String(snap.frameIndex + 1).padStart(2, "0")}/${String(
+        // Compact state/phase/frame debug label
+        const stateTag =
+          snap.phase && snap.phase !== "play" && !(snap.state === "idle" && snap.phase === "loop")
+            ? `${snap.state}:${snap.phase}`
+            : snap.state;
+        const fpsLabel = snap.fps > 0 ? `${snap.fps}fps` : "hold";
+        const label = `${stateTag} ${String(snap.frameIndex + 1).padStart(2, "0")}/${String(
           snap.frameCount
-        ).padStart(2, "0")} · ${snap.fps}fps`;
+        ).padStart(2, "0")} · ${fpsLabel}`;
         ctx.font = '700 10px "Nunito", sans-serif';
         const tw = ctx.measureText(label).width;
         ctx.fillStyle = "rgba(69, 69, 61, 0.82)";
@@ -175,6 +182,7 @@ export function PetCanvas({
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerCancel}
+      onPointerLeave={onPointerLeave}
       onContextMenu={(e) => e.preventDefault()}
     />
   );

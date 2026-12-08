@@ -105,6 +105,9 @@ impl AppState {
             let mut g = self.0.lock().expect("AppState mutex poisoned");
             g.tracking_paused = paused;
         }
+        if paused {
+            crate::windowing::close_bubble(app);
+        }
         self.persist(app);
         crate::tray::sync_pause_label(paused);
         if let Some(tracker) = self.2.get() {
@@ -154,7 +157,7 @@ impl AppState {
             crate::windowing::apply_pet_size(app, updated.pet_size);
         }
 
-        if !updated.cute_moments_enabled {
+        if !updated.cute_moments_enabled || updated.tracking_paused {
             crate::windowing::close_bubble(app);
         }
 

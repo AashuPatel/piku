@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { AnimationController } from "../../animation/controller";
+import { AnimationController, BUBBLE_MAX_DURATION_MS } from "../../animation/controller";
 import { SpriteStore } from "../../animation/spriteStore";
 import type { AnimationStateName } from "../../animation/types";
 import type { AppSettings } from "../../types/tracking";
@@ -10,6 +10,12 @@ import { PetCanvas } from "./PetCanvas";
 const DEFAULT_PET_LOGICAL_SIZE = 128;
 const DRAG_THRESHOLD_PX = 6;
 const CLICK_PANEL_DELAY_MS = 160;
+
+/** Local-time window matching the Rust tracker: 10:00 PM through 4:59 AM (`22:00–05:00`). */
+function isLateNightLocal(now = new Date()): boolean {
+  const hour = now.getHours();
+  return hour >= 22 || hour < 5;
+}
 
 /** Core interactive & lifecycle states preloaded immediately; ambient expressions load on demand. */
 const CORE_PET_STATES: readonly AnimationStateName[] = [
@@ -56,7 +62,9 @@ declare global {
     __pikuDebug?: {
       play: (state: AnimationStateName) => void;
       toggleOverlay: () => void;
-      triggerBubble: (text?: string) => void;
+      triggerBubble: (textOrState?: string) => void;
+      triggerPeriodicLoop: (state?: AnimationStateName) => unknown;
+      acknowledge: (kind?: "hover" | "click" | "drag") => boolean;
       getSnapshot: () => unknown;
     };
   }
@@ -75,6 +83,8 @@ export function PetWindow() {
   const dragRafRef = useRef<number | null>(null);
   const isVisibleRef = useRef(true);
   const cuteMomentsRef = useRef(true);
+  const isHoveringPetRef = useRef(false);
+  const hoverLastPosRef = useRef<{ x: number; y: number } | null>(null);
 
   useEffect(() => {
     let mounted = true;
@@ -112,13 +122,24 @@ export function PetWindow() {
       const controller = new AnimationController(store, {
         enableRandomBlink: true,
         enableAmbientMoments: initialCute,
-        initialBaseState: runtime.tracking_paused ? "sleep" : "idle",
+        initialBaseState: runtime.tracking_paused
+          ? "sleep"
+          : isLateNightLocal()
+            ? "late_night"
+            : "idle",
       });
 
       controller.onCuteMoment((moment) => {
         if (!isDraggingRef.current && isVisibleRef.current && cuteMomentsRef.current) {
-          void invoke("show_bubble", { text: moment.message, durationMs: 4500 });
+          void invoke("show_bubble", {
+            text: moment.message,
+            durationMs: BUBBLE_MAX_DURATION_MS,
+          });
         }
+      });
+
+      controller.onBubbleDismiss(() => {
+        void invoke("dismiss_bubble");
       });
 
       activeStore = store;
@@ -157,15 +178,22 @@ export function PetWindow() {
       window.__pikuDebug = {
         play: (state) => controller.play(state),
         toggleOverlay: () => setShowOverlay((v) => !v),
-        triggerBubble: (text) => {
+        triggerBubble: (textOrState) => {
           if (!cuteMomentsRef.current) return;
-          if (text) {
+          if (textOrState && textOrState in store.manifest.states) {
+            controller.triggerBubbleMoment(textOrState as AnimationStateName);
+          } else if (textOrState) {
             controller.play("wave");
-            void invoke("show_bubble", { text, durationMs: 4500 });
+            void invoke("show_bubble", {
+              text: textOrState,
+              durationMs: BUBBLE_MAX_DURATION_MS,
+            });
           } else {
-            controller.triggerAmbientMoment();
+            controller.triggerBubbleMoment();
           }
         },
+        triggerPeriodicLoop: (state) => controller.triggerPeriodicLoop(state),
+        acknowledge: (kind) => controller.acknowledgeInteraction(kind),
         getSnapshot: () => controller.getSnapshot(),
       };
     };
@@ -217,6 +245,9 @@ export function PetWindow() {
       return;
     }
 
+    // Any mouse press on Piku immediately acknowledges active bubble/periodic loops
+    engine.controller.acknowledgeInteraction("click");
+
     pointerRef.current = {
       pointerId: e.pointerId,
       startX: e.screenX,
@@ -229,26 +260,59 @@ export function PetWindow() {
 
   const handlePointerMove: React.PointerEventHandler<HTMLCanvasElement> = (e) => {
     const session = pointerRef.current;
-    if (!session || session.pointerId !== e.pointerId) return;
+    if (session && session.pointerId === e.pointerId) {
+      if (!session.dragged) {
+        const dist = Math.hypot(e.screenX - session.startX, e.screenY - session.startY);
+        if (dist <= DRAG_THRESHOLD_PX) return;
+        session.dragged = true;
+        isDraggingRef.current = true;
+        engine.controller.startDrag();
+        void invoke("begin_pet_drag");
+      }
 
-    if (!session.dragged) {
-      const dist = Math.hypot(e.screenX - session.startX, e.screenY - session.startY);
-      if (dist <= DRAG_THRESHOLD_PX) return;
-      session.dragged = true;
-      isDraggingRef.current = true;
-      engine.controller.startDrag();
-      void invoke("begin_pet_drag");
+      // Coalesce drag movement to display refresh rate (avoid flooding IPC on high-polling mice)
+      if (dragRafRef.current === null) {
+        dragRafRef.current = window.requestAnimationFrame(() => {
+          dragRafRef.current = null;
+          if (isDraggingRef.current) {
+            void invoke("move_pet_drag");
+          }
+        });
+      }
+      return;
     }
 
-    // Coalesce drag movement to display refresh rate (avoid flooding IPC on high-polling mice)
-    if (dragRafRef.current === null) {
-      dragRafRef.current = window.requestAnimationFrame(() => {
-        dragRafRef.current = null;
-        if (isDraggingRef.current) {
-          void invoke("move_pet_drag");
-        }
-      });
+    // Hover acknowledgement on Piku's non-transparent silhouette (dismisses persistent bubble or periodic loop)
+    const rect = e.currentTarget.getBoundingClientRect();
+    const u = (e.clientX - rect.left) / rect.width;
+    const v = (e.clientY - rect.top) / rect.height;
+    const overPiku = engine.store.hitTest(u, v);
+
+    if (overPiku) {
+      if (!isHoveringPetRef.current) {
+        isHoveringPetRef.current = true;
+        hoverLastPosRef.current = { x: e.clientX, y: e.clientY };
+        engine.controller.acknowledgeInteraction("hover");
+      } else if (
+        engine.controller.getAutonomousMode() !== "none" ||
+        (hoverLastPosRef.current &&
+          Math.hypot(
+            e.clientX - hoverLastPosRef.current.x,
+            e.clientY - hoverLastPosRef.current.y
+          ) >= 4)
+      ) {
+        hoverLastPosRef.current = { x: e.clientX, y: e.clientY };
+        engine.controller.acknowledgeInteraction("hover");
+      }
+    } else {
+      isHoveringPetRef.current = false;
+      hoverLastPosRef.current = null;
     }
+  };
+
+  const handlePointerLeave: React.PointerEventHandler<HTMLCanvasElement> = () => {
+    isHoveringPetRef.current = false;
+    hoverLastPosRef.current = null;
   };
 
   const finishDrag = () => {
@@ -306,6 +370,7 @@ export function PetWindow() {
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerCancel}
+        onPointerLeave={handlePointerLeave}
       />
     </div>
   );

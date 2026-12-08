@@ -14,7 +14,7 @@ Production hand-illustrated Piku character library, expanded desktop animation s
   - **Expressions (`6`):** `excited`, `content`, `blush`, `curious`, `thinking`, `surprised`.
   - **Desktop & activity states (`6`):** `focused`, `yawn`, `drag`, `working`, `break`, `late_night`.
   - **Ambient moments (`6`):** `celebration`, `snack`, `tea`, `cloud`, `stretch`, `peek`.
-- **Expanded runtime animation wiring:** Connected live pointer dragging to a steady static `drag_03` frame (restoring the exact previous state on release), `idle_sleep` transitions to `yawn → sleep`, `late_night` state hints to the plaid-blanket `late_night` loop, and all ambient expressions/moments to `AnimationController`.
+- **Phased animation lifecycles, persistent bubbles, silent periodic loops, 2-minute idle sleep, & automatic late-night mode:** Added declarative per-animation lifecycles (`src/animation/lifecycles.ts`) with strict priority (`direct > system > explicit > bubble > periodic > idle`), steady static `drag_03` hold (restoring the currently valid state on release), 2-minute inactivity `yawn → sleep` (`F5–F6` breathing loop with `F4–F1` wake exit), persistent `40–60 min` speech-bubble moments that loop until mouse acknowledgement or `30 min` auto-vanish, silent `20–30 min` periodic loops (`3 min` or until mouse interaction, no bubble), and automatic local-time `late_night` (`22:00–05:00`) in the Rust tracker (`Paused > IdleSleep > LateNight > Active`).
 - **Static UI-state illustrations:** Integrated transparent `empty_state.png` and `error.png` illustrations into the existing Today and History empty/error cards.
 - **Asset library & legacy archive:** Organized the complete 156-element processed library (`art-source/processed/`), extraction/validation scripts (`scripts/assets/`), and a lossless `legacy-v1` archive (`art-source/archive/legacy-v1/`) preserving the v0.1.0 placeholder pack and reference sheet.
 
@@ -22,6 +22,7 @@ Production hand-illustrated Piku character library, expanded desktop animation s
 - **Launch on startup default:** Enabled `launch_on_startup` by default on fresh installations (`AppSettings::default().launch_on_startup = true`), while preserving explicit user preferences on upgrades from v0.1.0 (`PRAGMA user_version = 1` unchanged).
 - **On-demand sprite loading:** `PetWindow` preloads the 9 core interactive/lifecycle states (`54` frames) at startup and lazily decodes the 15 ambient/expression states on first use; History and Preferences views continue loading `0` animated sprites and `0` timers.
 - **Dynamic grounding shadows:** Calibrated `PetCanvas` dynamic grounding shadows to the airborne, wide, and edge-peeking frames of the 24 production animations.
+- **App, installer, shortcut & tray icons + README visuals:** Replaced the v0.1.0 placeholder icons (`src-tauri/icons/*`, `assets/logo/*`), demo GIF (`assets/demo/piku-demo.gif`), and README screenshots (`desktop-pet.png`, `greeting.png`, `today.png`, `preferences.png`) with the hand-illustrated v0.2.0 character (old v0.1.0 branding losslessly archived under `art-source/archive/legacy-v1/other/branding-v0.1.0/`).
 - **Windows packaging:** Per-user Windows x64 NSIS installer updated to `Piku_0.2.0_x64-setup.exe`.
 
 ### Fixed

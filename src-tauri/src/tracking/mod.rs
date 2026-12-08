@@ -55,12 +55,13 @@ impl TrackingService {
                 let mut probe = WindowsProbe::new();
                 while !svc.stop_flag.load(Ordering::Relaxed) {
                     let threshold = svc.idle_threshold_secs.load(Ordering::Relaxed);
-                    let sample = probe.sample(threshold);
+                    let idle_secs = probe.idle_secs();
+                    let sample = probe.sample_with_idle(threshold, idle_secs);
                     let now = Local::now();
 
                     let outcome = {
                         let mut guard = svc.core.lock().expect("tracker core mutex poisoned");
-                        guard.record_sample(now, sample)
+                        guard.record_sample_with_idle(now, sample, idle_secs)
                     };
 
                     if let Some(hint) = outcome.state_hint_changed {
@@ -200,6 +201,7 @@ fn flush_core_into_db_serialized<F: FnOnce()>(
 fn emit_hint(app: &AppHandle, hint: PetStateHint) {
     let kind = match hint {
         PetStateHint::Active => "active",
+        PetStateHint::LateNight => "late_night",
         PetStateHint::IdleSleep => "idle_sleep",
         PetStateHint::Paused => "paused",
     };

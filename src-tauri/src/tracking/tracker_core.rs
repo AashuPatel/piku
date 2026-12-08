@@ -146,8 +146,26 @@ pub enum ForegroundSample {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PetStateHint {
     Active,
+    LateNight,
     IdleSleep,
     Paused,
+}
+
+/// Inactivity threshold (seconds) after which Piku visually yawns and falls asleep (2 minutes),
+/// independent of the screen-time tracking idle rollback threshold (default 5 minutes).
+pub const PET_IDLE_SLEEP_SECS: u64 = 120;
+
+/// Local-time window for Piku's cozy late-night state: 10:00 PM through 4:59 AM (`22:00–05:00`).
+pub fn is_late_night_hour(hour: u32) -> bool {
+    hour >= 22 || hour < 5
+}
+
+pub fn active_hint_for_time(now: DateTime<Local>) -> PetStateHint {
+    if is_late_night_hour(now.hour()) {
+        PetStateHint::LateNight
+    } else {
+        PetStateHint::Active
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -221,6 +239,10 @@ impl TrackerCore {
     }
 
     pub fn set_paused(&mut self, paused: bool) -> TickOutcome {
+        self.set_paused_at(paused, Local::now())
+    }
+
+    pub fn set_paused_at(&mut self, paused: bool, now: DateTime<Local>) -> TickOutcome {
         self.paused = paused;
         if paused {
             self.current_app = None;
@@ -230,7 +252,7 @@ impl TrackerCore {
         let hint = if paused {
             PetStateHint::Paused
         } else {
-            PetStateHint::Active
+            active_hint_for_time(now)
         };
         let changed = self.update_hint(hint);
         TickOutcome {
@@ -242,7 +264,20 @@ impl TrackerCore {
     }
 
     /// Advance tracking by one sample at local timestamp `now`.
+    #[cfg(test)]
     pub fn record_sample(&mut self, now: DateTime<Local>, sample: ForegroundSample) -> TickOutcome {
+        self.record_sample_with_idle(now, sample, 0)
+    }
+
+    /// Advance tracking by one sample at local timestamp `now` along with current OS inactivity seconds.
+    /// Piku visually transitions to `IdleSleep` once inactivity reaches `PET_IDLE_SLEEP_SECS` (2 minutes),
+    /// while screen-time crediting and idle-tail rollback continue obeying `sample` / `idle_threshold_secs`.
+    pub fn record_sample_with_idle(
+        &mut self,
+        now: DateTime<Local>,
+        sample: ForegroundSample,
+        system_idle_secs: u64,
+    ) -> TickOutcome {
         let retry_due = self.advance_retry_countdown();
 
         if self.paused {
@@ -308,7 +343,11 @@ impl TrackerCore {
                     should_flush = true;
                 }
                 self.current_app = Some(app);
-                PetStateHint::Active
+                if system_idle_secs >= PET_IDLE_SLEEP_SECS {
+                    PetStateHint::IdleSleep
+                } else {
+                    active_hint_for_time(now)
+                }
             }
             ForegroundSample::Idle { idle_secs } => {
                 let rolled_back = self.rollback_idle_tail(now.timestamp(), idle_secs);
@@ -333,7 +372,7 @@ impl TrackerCore {
             }
             ForegroundSample::SelfOrExcluded | ForegroundSample::None => {
                 // Do not count Piku itself, shell chrome, or unresolved transitional frames,
-                // while keeping Piku awake when the user interacts with them.
+                // while keeping Piku awake (or cozy during late-night hours) unless inactive >= 2 min.
                 if self.current_app.is_some()
                     && self.consecutive_flush_failures == 0
                     && self.has_unflushed_data()
@@ -341,7 +380,11 @@ impl TrackerCore {
                     should_flush = true;
                 }
                 self.current_app = None;
-                PetStateHint::Active
+                if system_idle_secs >= PET_IDLE_SLEEP_SECS {
+                    PetStateHint::IdleSleep
+                } else {
+                    active_hint_for_time(now)
+                }
             }
         };
 
@@ -793,5 +836,143 @@ mod tests {
         assert!(is_excluded_explorer_window_class("NotifyIconOverflowWindow"));
         assert!(is_excluded_explorer_window_class("TaskListThumbnailWnd"));
         assert!(!is_excluded_explorer_window_class("CabinetWClass"));
+    }
+
+    #[test]
+    fn emits_late_night_hint_between_22_and_05_local_time_while_tracking_normally() {
+        assert!(!is_late_night_hour(21));
+        assert!(is_late_night_hour(22));
+        assert!(is_late_night_hour(23));
+        assert!(is_late_night_hour(0));
+        assert!(is_late_night_hour(4));
+        assert!(!is_late_night_hour(5));
+
+        let mut core = TrackerCore::new(false);
+
+        // 21:59:59 -> Active
+        let before_night = local_dt(2026, 11, 23, 21, 59, 59);
+        let out_before = core.record_sample(before_night, app("code.exe", "VS Code"));
+        assert_eq!(out_before.state_hint_changed, Some(PetStateHint::Active));
+
+        // 22:00:00 -> transitions into LateNight, still crediting active seconds normally
+        let at_22 = local_dt(2026, 11, 23, 22, 0, 0);
+        let out_22 = core.record_sample(at_22, app("code.exe", "VS Code"));
+        assert_eq!(out_22.state_hint_changed, Some(PetStateHint::LateNight));
+
+        // 22:00:05 -> stays LateNight (no redundant emit) and credits 5 more active seconds
+        let out_22_05 = core.record_sample(at_22 + Duration::seconds(5), app("code.exe", "VS Code"));
+        assert_eq!(out_22_05.state_hint_changed, None);
+        assert_eq!(core.pending_total_secs(), 6);
+
+        // 04:59:59 -> still LateNight
+        let before_morning = local_dt(2026, 11, 24, 4, 59, 59);
+        let out_459 = core.record_sample(before_morning, app("code.exe", "VS Code"));
+        assert_eq!(out_459.state_hint_changed, None);
+
+        // 05:00:00 -> transitions back to daytime Active
+        let at_05 = local_dt(2026, 11, 24, 5, 0, 0);
+        let out_05 = core.record_sample(at_05, app("code.exe", "VS Code"));
+        assert_eq!(out_05.state_hint_changed, Some(PetStateHint::Active));
+    }
+
+    #[test]
+    fn late_night_respects_idle_sleep_and_pause_precedence() {
+        let mut core = TrackerCore::new(false);
+        let t_night = local_dt(2026, 11, 23, 23, 30, 0);
+
+        // Active at 23:30 -> LateNight
+        let out1 = core.record_sample(t_night, app("code.exe", "VS Code"));
+        assert_eq!(out1.state_hint_changed, Some(PetStateHint::LateNight));
+
+        // Idle overrides LateNight -> IdleSleep
+        let out_idle = core.record_sample(
+            t_night + Duration::seconds(1),
+            ForegroundSample::Idle { idle_secs: 0 },
+        );
+        assert_eq!(out_idle.state_hint_changed, Some(PetStateHint::IdleSleep));
+
+        // Returning active during late night -> restores LateNight (not daytime Active)
+        let out_wake = core.record_sample(
+            t_night + Duration::seconds(2),
+            app("code.exe", "VS Code"),
+        );
+        assert_eq!(out_wake.state_hint_changed, Some(PetStateHint::LateNight));
+
+        // Clicking Piku itself at night keeps LateNight (no flicker to Active)
+        let out_self = core.record_sample(
+            t_night + Duration::seconds(3),
+            ForegroundSample::SelfOrExcluded,
+        );
+        assert_eq!(out_self.state_hint_changed, None);
+
+        // Pausing overrides LateNight -> Paused
+        let out_pause = core.set_paused_at(true, t_night + Duration::seconds(4));
+        assert_eq!(out_pause.state_hint_changed, Some(PetStateHint::Paused));
+
+        // Resuming during late night -> immediately restores LateNight
+        let out_resume_night = core.set_paused_at(false, t_night + Duration::seconds(5));
+        assert_eq!(
+            out_resume_night.state_hint_changed,
+            Some(PetStateHint::LateNight)
+        );
+
+        // Pausing and resuming after 05:00 -> restores Active
+        let morning = local_dt(2026, 11, 24, 6, 0, 0);
+        let _ = core.set_paused_at(true, morning);
+        let out_resume_morning = core.set_paused_at(false, morning + Duration::seconds(1));
+        assert_eq!(
+            out_resume_morning.state_hint_changed,
+            Some(PetStateHint::Active)
+        );
+    }
+
+    #[test]
+    fn pet_enters_idle_sleep_at_two_minutes_without_breaking_screen_time_tracking() {
+        let mut core = TrackerCore::new(false);
+        let t0 = local_dt(2026, 11, 23, 14, 0, 0);
+
+        // Active at 119s idle -> remains Active
+        let out_119 = core.record_sample_with_idle(t0, app("code.exe", "VS Code"), 119);
+        assert_eq!(out_119.state_hint_changed, Some(PetStateHint::Active));
+
+        // Reaches 120s (2 minutes) -> Piku visually falls asleep (IdleSleep) while screen time still credits
+        let out_120 = core.record_sample_with_idle(
+            t0 + Duration::seconds(1),
+            app("code.exe", "VS Code"),
+            120,
+        );
+        assert_eq!(out_120.state_hint_changed, Some(PetStateHint::IdleSleep));
+        assert_eq!(core.pending_total_secs(), 1);
+
+        // User moves mouse (idle_secs resets to 0) -> Piku wakes back to Active cleanly
+        let out_wake = core.record_sample_with_idle(
+            t0 + Duration::seconds(2),
+            app("code.exe", "VS Code"),
+            0,
+        );
+        assert_eq!(out_wake.state_hint_changed, Some(PetStateHint::Active));
+
+        // Same 2-minute sleep during late_night -> sleeps at 120s, wakes back to LateNight (not daytime Active)
+        let t_night = local_dt(2026, 11, 23, 23, 15, 0);
+        let out_night = core.record_sample_with_idle(t_night, app("code.exe", "VS Code"), 10);
+        assert_eq!(out_night.state_hint_changed, Some(PetStateHint::LateNight));
+        let out_night_sleep = core.record_sample_with_idle(
+            t_night + Duration::seconds(1),
+            app("code.exe", "VS Code"),
+            120,
+        );
+        assert_eq!(
+            out_night_sleep.state_hint_changed,
+            Some(PetStateHint::IdleSleep)
+        );
+        let out_night_wake = core.record_sample_with_idle(
+            t_night + Duration::seconds(2),
+            app("code.exe", "VS Code"),
+            0,
+        );
+        assert_eq!(
+            out_night_wake.state_hint_changed,
+            Some(PetStateHint::LateNight)
+        );
     }
 }
