@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import {
   AppWindow,
   ArrowLeft,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -13,7 +14,6 @@ import type {
   AppUsage,
   DailyTotal,
   DayTimeline,
-  SessionSegment,
 } from "../../types/tracking";
 import {
   computeRelativeBarPercent,
@@ -22,6 +22,7 @@ import {
 } from "../panel/formatters";
 import { ActivityClock24h } from "./ActivityClock24h";
 import { buildAppColorMap } from "./clockGeometry";
+import { groupAppSessions } from "./sessionGrouping";
 import {
   addDaysIso,
   clampIsoToToday,
@@ -140,6 +141,7 @@ export function HistoryView({
   const [selectedDate, setSelectedDate] = useState<string>(safeInitial);
   const [selectedAppId, setSelectedAppId] = useState<number | null>(initialAppId);
   const [selectedSessionId, setSelectedSessionId] = useState<number | null>(null);
+  const [showBriefGlances, setShowBriefGlances] = useState(false);
 
   const [weekEndDate, setWeekEndDate] = useState<string>(todayIso);
   const [monthCursor, setMonthCursor] = useState(() => yearMonthOf(safeInitial));
@@ -247,9 +249,12 @@ export function HistoryView({
     }
   }, [dayTimeline, loadedDayKey, selectedDate, selectedAppId, dayApps]);
 
-  const selectedAppSessions = useMemo<SessionSegment[]>(() => {
-    if (!dayTimeline || !selectedApp) return [];
-    return dayTimeline.sessions.filter((s) => s.appId === selectedApp.appId);
+  const groupedAppSessions = useMemo(() => {
+    if (!dayTimeline || !selectedApp) {
+      return groupAppSessions([]);
+    }
+    const rawForApp = dayTimeline.sessions.filter((s) => s.appId === selectedApp.appId);
+    return groupAppSessions(rawForApp);
   }, [dayTimeline, selectedApp]);
 
   const selectedAppHourly = useMemo<Array<{ hour: number; secs: number }>>(() => {
@@ -263,11 +268,13 @@ export function HistoryView({
   const handleSelectApp = (appId: number) => {
     setSelectedAppId(appId);
     setSelectedSessionId(null);
+    setShowBriefGlances(false);
   };
 
   const handleClearApp = () => {
     setSelectedAppId(null);
     setSelectedSessionId(null);
+    setShowBriefGlances(false);
   };
 
   // --- Week view derived values ---
@@ -405,23 +412,26 @@ export function HistoryView({
 
                       <span className="history-drill-summary">
                         {dayTimeline.dataMode === "sessions"
-                          ? `${selectedAppSessions.length} ${
-                              selectedAppSessions.length === 1 ? "session" : "sessions"
+                          ? `${groupedAppSessions.mainSessions.length} ${
+                              groupedAppSessions.mainSessions.length === 1
+                                ? "session"
+                                : "sessions"
                             }`
                           : "Hourly breakdown"}
                       </span>
                     </div>
 
                     {dayTimeline.dataMode === "sessions" ? (
-                      selectedAppSessions.length > 0 ? (
+                      groupedAppSessions.allGroups.length > 0 ? (
                         <ul
                           ref={dayListScrollRef}
                           className="history-session-list history-app-scroll"
                           aria-label={`${selectedApp.displayName} sessions`}
                         >
-                          {selectedAppSessions.map((sess) => {
+                          {groupedAppSessions.mainSessions.map((sess) => {
                             const isSelected = selectedSessionId === sess.id;
                             const color = appColorMap.get(sess.appId) ?? "var(--color-mint)";
+                            const gapSecs = sess.wallSpanSecs - sess.durationSecs;
                             return (
                               <li key={sess.id}>
                                 <button
@@ -429,6 +439,11 @@ export function HistoryView({
                                   className={`history-session-row${
                                     isSelected ? " is-selected" : ""
                                   }`}
+                                  title={
+                                    sess.segmentCount > 1 && gapSecs > 0
+                                      ? `${formatDuration(sess.durationSecs)} active across ${sess.segmentCount} segments`
+                                      : undefined
+                                  }
                                   onClick={() =>
                                     setSelectedSessionId(isSelected ? null : sess.id)
                                   }
@@ -457,6 +472,66 @@ export function HistoryView({
                               </li>
                             );
                           })}
+
+                          {groupedAppSessions.briefGlances.length > 0 && (
+                            <li className="history-brief-group">
+                              <button
+                                type="button"
+                                className="history-brief-toggle"
+                                aria-expanded={showBriefGlances}
+                                onClick={() => setShowBriefGlances((v) => !v)}
+                              >
+                                <span>
+                                  Brief glances ({groupedAppSessions.briefGlances.length} ·{" "}
+                                  {formatDuration(groupedAppSessions.briefTotalSecs)})
+                                </span>
+                                <ChevronDown
+                                  size={13}
+                                  strokeWidth={2.2}
+                                  className={`history-brief-chevron${
+                                    showBriefGlances ? " is-open" : ""
+                                  }`}
+                                />
+                              </button>
+                              {showBriefGlances && (
+                                <ul className="history-brief-list">
+                                  {groupedAppSessions.briefGlances.map((sess) => {
+                                    const isSelected = selectedSessionId === sess.id;
+                                    const color =
+                                      appColorMap.get(sess.appId) ?? "var(--color-mint)";
+                                    return (
+                                      <li key={sess.id}>
+                                        <button
+                                          type="button"
+                                          className={`history-session-row is-brief${
+                                            isSelected ? " is-selected" : ""
+                                          }`}
+                                          onClick={() =>
+                                            setSelectedSessionId(isSelected ? null : sess.id)
+                                          }
+                                        >
+                                          <span
+                                            className="history-session-swatch"
+                                            style={{ backgroundColor: color }}
+                                            aria-hidden="true"
+                                          />
+                                          <span className="history-session-range">
+                                            {formatSessionRangeFull(
+                                              sess.startSecOfDay,
+                                              sess.endSecOfDay
+                                            )}
+                                          </span>
+                                          <span className="history-session-dur">
+                                            {formatDuration(sess.durationSecs)}
+                                          </span>
+                                        </button>
+                                      </li>
+                                    );
+                                  })}
+                                </ul>
+                              )}
+                            </li>
+                          )}
                         </ul>
                       ) : (
                         <div className="history-legacy-note">

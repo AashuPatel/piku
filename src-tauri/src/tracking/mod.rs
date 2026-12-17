@@ -1,3 +1,4 @@
+pub mod passive_probe;
 pub mod tracker_core;
 pub mod win_probe;
 
@@ -55,13 +56,13 @@ impl TrackingService {
                 let mut probe = WindowsProbe::new();
                 while !svc.stop_flag.load(Ordering::Relaxed) {
                     let threshold = svc.idle_threshold_secs.load(Ordering::Relaxed);
-                    let idle_secs = probe.idle_secs();
-                    let sample = probe.sample_with_idle(threshold, idle_secs);
                     let now = Local::now();
+                    let (sample, effective_idle_secs) =
+                        probe.sample_tick(now.timestamp(), threshold);
 
                     let outcome = {
                         let mut guard = svc.core.lock().expect("tracker core mutex poisoned");
-                        guard.record_sample_with_idle(now, sample, idle_secs)
+                        guard.record_sample_with_idle(now, sample, effective_idle_secs)
                     };
 
                     if let Some(hint) = outcome.state_hint_changed {
@@ -80,6 +81,7 @@ impl TrackingService {
                         thread::sleep(Duration::from_millis(100));
                     }
                 }
+                probe.shutdown();
                 // Guaranteed final session close & flush when worker exits
                 {
                     let mut guard = svc.core.lock().expect("tracker core mutex poisoned");

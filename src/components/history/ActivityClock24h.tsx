@@ -19,6 +19,7 @@ import {
   polarToCartesian,
 } from "./clockGeometry";
 import { formatHourLabel, formatSelectedDateLine } from "./dateUtils";
+import { groupAppSessions } from "./sessionGrouping";
 
 interface ActivityClock24hProps {
   timeline: DayTimeline;
@@ -265,7 +266,8 @@ export function ActivityClock24h({
   const visibleSessions = useMemo<SessionSegment[]>(() => {
     if (timeline.dataMode !== "sessions") return [];
     if (!selectedApp) return timeline.sessions;
-    return timeline.sessions.filter((s) => s.appId === selectedApp.appId);
+    const rawForApp = timeline.sessions.filter((s) => s.appId === selectedApp.appId);
+    return groupAppSessions(rawForApp).allGroups;
   }, [timeline.dataMode, timeline.sessions, selectedApp]);
 
   const arcs = useMemo<ClockArc[]>(
