@@ -1,22 +1,30 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   AppWindow,
   ArrowLeft,
   ChevronLeft,
   ChevronRight,
+  Clock,
   RefreshCw,
   X,
 } from "lucide-react";
-import type { AppUsage, DailyTotal, DaySummary } from "../../types/tracking";
+import type {
+  AppUsage,
+  DailyTotal,
+  DayTimeline,
+  SessionSegment,
+} from "../../types/tracking";
 import {
   computeRelativeBarPercent,
   formatDuration,
+  formatSessionRangeFull,
 } from "../panel/formatters";
+import { ActivityClock24h } from "./ActivityClock24h";
+import { buildAppColorMap } from "./clockGeometry";
 import {
   addDaysIso,
   clampIsoToToday,
-  dayRelativeBadge,
   firstWeekdayOfMonth,
   formatDayHeading,
   formatDayNumber,
@@ -35,22 +43,26 @@ export type HistoryTab = "day" | "week" | "month";
 interface HistoryViewProps {
   initialDate?: string | null;
   initialTab?: HistoryTab;
+  initialAppId?: number | null;
   onBackToToday: () => void;
   onClose: () => void;
 }
 
-const APP_BAR_COLORS = [
-  "var(--color-mint)",
-  "var(--color-sky)",
-  "var(--color-lavender)",
-  "var(--color-peach)",
-] as const;
-
 const WEEKDAY_HEADERS = ["S", "M", "T", "W", "T", "F", "S"] as const;
 
-function HistoryAppIcon({ app }: { app: AppUsage }) {
+function HistoryAppIcon({
+  app,
+  tintColor,
+}: {
+  app: AppUsage;
+  tintColor?: string;
+}) {
   const [imgFailed, setImgFailed] = useState(false);
-  const initial = app.displayName.trim().charAt(0).toUpperCase();
+  const words = app.displayName.trim().split(/\s+/).filter(Boolean);
+  const initials =
+    words.length >= 2
+      ? `${words[0][0]}${words[1][0]}`.toUpperCase()
+      : app.displayName.trim().slice(0, 1).toUpperCase();
 
   if (app.iconDataUrl && !imgFailed) {
     return (
@@ -67,9 +79,13 @@ function HistoryAppIcon({ app }: { app: AppUsage }) {
   }
 
   return (
-    <span className="today-app-icon-wrap today-app-icon-fallback" aria-hidden="true">
-      {initial ? (
-        <span className="today-app-icon-letter">{initial}</span>
+    <span
+      className="today-app-icon-wrap today-app-icon-fallback"
+      style={tintColor ? { backgroundColor: tintColor } : undefined}
+      aria-hidden="true"
+    >
+      {initials ? (
+        <span className="today-app-icon-letter">{initials}</span>
       ) : (
         <AppWindow size={14} strokeWidth={2} />
       )}
@@ -113,6 +129,7 @@ function StateCard({
 export function HistoryView({
   initialDate,
   initialTab = "day",
+  initialAppId = null,
   onBackToToday,
   onClose,
 }: HistoryViewProps) {
@@ -121,10 +138,13 @@ export function HistoryView({
 
   const [tab, setTab] = useState<HistoryTab>(initialTab);
   const [selectedDate, setSelectedDate] = useState<string>(safeInitial);
+  const [selectedAppId, setSelectedAppId] = useState<number | null>(initialAppId);
+  const [selectedSessionId, setSelectedSessionId] = useState<number | null>(null);
+
   const [weekEndDate, setWeekEndDate] = useState<string>(todayIso);
   const [monthCursor, setMonthCursor] = useState(() => yearMonthOf(safeInitial));
 
-  const [daySummary, setDaySummary] = useState<DaySummary | null>(null);
+  const [dayTimeline, setDayTimeline] = useState<DayTimeline | null>(null);
   const [weekTotals, setWeekTotals] = useState<DailyTotal[] | null>(null);
   const [monthTotals, setMonthTotals] = useState<DailyTotal[] | null>(null);
   const [loadedDayKey, setLoadedDayKey] = useState<string | null>(null);
@@ -133,16 +153,16 @@ export function HistoryView({
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [hoveredHour, setHoveredHour] = useState<number | null>(null);
   const [hoveredMonthDay, setHoveredMonthDay] = useState<DailyTotal | null>(null);
+  const dayListScrollRef = useRef<HTMLUListElement | null>(null);
 
   const loadCurrentTab = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
       if (tab === "day") {
-        const res = await invoke<DaySummary>("get_day_detail", { date: selectedDate });
-        setDaySummary(res);
+        const res = await invoke<DayTimeline>("get_day_timeline", { date: selectedDate });
+        setDayTimeline(res);
         setLoadedDayKey(selectedDate);
       } else if (tab === "week") {
         const res = await invoke<DailyTotal[]>("get_week_summary", {
@@ -167,15 +187,14 @@ export function HistoryView({
   }, [tab, selectedDate, weekEndDate, monthCursor.year, monthCursor.month]);
 
   useEffect(() => {
-    setHoveredHour(null);
     setHoveredMonthDay(null);
+    setSelectedSessionId(null);
     void loadCurrentTab();
   }, [loadCurrentTab]);
 
   const handleSwitchTab = (nextTab: HistoryTab) => {
     if (nextTab === tab) return;
     if (nextTab === "week") {
-      // Anchor 7-day window so selectedDate is visible while never exceeding today
       const sevenDaysAgo = addDaysIso(todayIso, -6);
       if (selectedDate >= sevenDaysAgo && selectedDate <= todayIso) {
         setWeekEndDate(todayIso);
@@ -192,22 +211,64 @@ export function HistoryView({
     const safe = clampIsoToToday(iso, todayIso);
     setSelectedDate(safe);
     setMonthCursor(yearMonthOf(safe));
+    setSelectedAppId(null);
+    setSelectedSessionId(null);
     setTab("day");
   };
 
   // --- Day view derived values ---
   const dayApps = useMemo(() => {
-    if (!daySummary) return [];
-    return [...daySummary.apps].sort((a, b) => b.activeSecs - a.activeSecs);
-  }, [daySummary]);
+    if (!dayTimeline) return [];
+    return [...dayTimeline.apps].sort((a, b) => b.activeSecs - a.activeSecs);
+  }, [dayTimeline]);
+
+  const appColorMap = useMemo(() => buildAppColorMap(dayApps), [dayApps]);
   const dayMaxAppSecs = dayApps[0]?.activeSecs ?? 0;
-  const dayHourly = daySummary?.hourlySecs ?? [];
-  const dayMaxHourSecs = useMemo(
-    () => dayHourly.reduce((m, v) => (v > m ? v : m), 0),
-    [dayHourly]
-  );
   const canNextDay = selectedDate < todayIso;
-  const dayBadge = dayRelativeBadge(selectedDate, todayIso);
+
+  const selectedApp = useMemo(
+    () =>
+      selectedAppId !== null
+        ? dayApps.find((a) => a.appId === selectedAppId) ?? null
+        : null,
+    [dayApps, selectedAppId]
+  );
+
+  // If the user navigated to another date where the previously filtered app has no usage, clear filter gently
+  useEffect(() => {
+    if (
+      dayTimeline &&
+      loadedDayKey === selectedDate &&
+      selectedAppId !== null &&
+      !dayApps.some((a) => a.appId === selectedAppId)
+    ) {
+      setSelectedAppId(null);
+      setSelectedSessionId(null);
+    }
+  }, [dayTimeline, loadedDayKey, selectedDate, selectedAppId, dayApps]);
+
+  const selectedAppSessions = useMemo<SessionSegment[]>(() => {
+    if (!dayTimeline || !selectedApp) return [];
+    return dayTimeline.sessions.filter((s) => s.appId === selectedApp.appId);
+  }, [dayTimeline, selectedApp]);
+
+  const selectedAppHourly = useMemo<Array<{ hour: number; secs: number }>>(() => {
+    if (!dayTimeline || !selectedApp) return [];
+    const arr = dayTimeline.appHourlySecs[String(selectedApp.appId)] ?? [];
+    return arr
+      .map((secs, hour) => ({ hour, secs }))
+      .filter((h) => h.secs > 0);
+  }, [dayTimeline, selectedApp]);
+
+  const handleSelectApp = (appId: number) => {
+    setSelectedAppId(appId);
+    setSelectedSessionId(null);
+  };
+
+  const handleClearApp = () => {
+    setSelectedAppId(null);
+    setSelectedSessionId(null);
+  };
 
   // --- Week view derived values ---
   const weekStartDate = weekTotals?.[0]?.date ?? addDaysIso(weekEndDate, -6);
@@ -263,7 +324,7 @@ export function HistoryView({
           <span>Today</span>
         </button>
 
-        <h1 className="history-title">Other days</h1>
+        <h1 className="history-title">Activity Journal</h1>
 
         <button
           type="button"
@@ -289,40 +350,12 @@ export function HistoryView({
         ))}
       </nav>
 
-      {/* ===================== DAY VIEW ===================== */}
+      {/* ===================== DAY VIEW (24-Hour Clock + App Drill-Down) ===================== */}
       {tab === "day" && (
         <div className={`history-stage${dayRefreshing ? " is-refreshing" : ""}`} key="tab-day">
-          <div className="history-nav-bar">
-            <button
-              type="button"
-              className="history-nav-arrow"
-              aria-label="Previous day"
-              onClick={() => setSelectedDate(addDaysIso(selectedDate, -1))}
-            >
-              <ChevronLeft size={16} strokeWidth={2.2} />
-            </button>
-
-            <div className="history-nav-center">
-              <span className="history-nav-label">{formatDayHeading(selectedDate)}</span>
-              {dayBadge && <span className="history-nav-pill">{dayBadge}</span>}
-            </div>
-
-            <button
-              type="button"
-              className="history-nav-arrow"
-              aria-label="Next day"
-              disabled={!canNextDay}
-              onClick={() =>
-                setSelectedDate(clampIsoToToday(addDaysIso(selectedDate, 1), todayIso))
-              }
-            >
-              <ChevronRight size={16} strokeWidth={2.2} />
-            </button>
-          </div>
-
-          {loading && !daySummary ? (
-            <div className="history-loading-stack" aria-label="Loading day history">
-              <div className="history-skeleton-card" />
+          {loading && !dayTimeline ? (
+            <div className="history-loading-stack" aria-label="Loading day timeline">
+              <div className="history-skeleton-card is-clock" />
               <div className="today-skeleton-row" />
               <div className="today-skeleton-row" />
             </div>
@@ -332,103 +365,190 @@ export function HistoryView({
               text="Piku had a tiny hiccup reading this day's local notes."
               onRetry={() => void loadCurrentTab()}
             />
-          ) : (
+          ) : dayTimeline ? (
             <>
-              <div className="history-surface-card">
-                <div className="history-day-top">
-                  <div className="history-day-total">
-                    {daySummary && daySummary.totalSecs > 0
-                      ? formatDuration(daySummary.totalSecs)
-                      : "Quiet day"}
-                  </div>
-                  <div className="history-hour-readout">
-                    {hoveredHour !== null
-                      ? `${formatHourLabel(hoveredHour)} · ${
-                          (dayHourly[hoveredHour] ?? 0) > 0
-                            ? formatDuration(dayHourly[hoveredHour])
-                            : "quiet"
-                        }`
-                      : "24h rhythm"}
-                  </div>
-                </div>
-
-                <div
-                  className="history-hourly-chart"
-                  role="img"
-                  aria-label="Hourly screen time activity across 24 hours"
-                  onMouseLeave={() => setHoveredHour(null)}
-                >
-                  {Array.from({ length: 24 }, (_, hour) => {
-                    const secs = dayHourly[hour] ?? 0;
-                    const heightPct =
-                      secs > 0 && dayMaxHourSecs > 0
-                        ? Math.max(12, Math.round((secs / dayMaxHourSecs) * 100))
-                        : 0;
-                    const isHovered = hoveredHour === hour;
-                    return (
-                      <button
-                        key={hour}
-                        type="button"
-                        className={`history-hour-slot${isHovered ? " is-hovered" : ""}`}
-                        aria-label={`${formatHourLabel(hour)}: ${
-                          secs > 0 ? formatDuration(secs) : "no recorded activity"
-                        }`}
-                        onMouseEnter={() => setHoveredHour(hour)}
-                        onFocus={() => setHoveredHour(hour)}
-                        onBlur={() => setHoveredHour(null)}
-                      >
-                        <span
-                          className={`history-hour-bar${secs > 0 ? " has-activity" : ""}`}
-                          style={secs > 0 ? { height: `${heightPct}%` } : undefined}
-                        />
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <div className="history-hour-axis" aria-hidden="true">
-                  <span>12a</span>
-                  <span>6a</span>
-                  <span>12p</span>
-                  <span>6p</span>
-                  <span>11p</span>
-                </div>
-              </div>
+              <ActivityClock24h
+                timeline={dayTimeline}
+                todayIso={todayIso}
+                canNextDay={canNextDay}
+                selectedApp={selectedApp}
+                selectedSessionId={selectedSessionId}
+                appColorMap={appColorMap}
+                scrollContainerRef={dayListScrollRef}
+                scrollResetKey={`${selectedDate}|${selectedApp?.appId ?? "all"}|${dayTimeline.dataMode}`}
+                onPrevDay={() => setSelectedDate(addDaysIso(selectedDate, -1))}
+                onNextDay={() =>
+                  setSelectedDate(clampIsoToToday(addDaysIso(selectedDate, 1), todayIso))
+                }
+                onSelectSession={(sid) => setSelectedSessionId(sid)}
+                onClearAppFilter={handleClearApp}
+              />
 
               <div className="history-list-region">
-                {dayApps.length === 0 || !daySummary || daySummary.totalSecs <= 0 ? (
+                {dayApps.length === 0 || dayTimeline.totalSecs <= 0 ? (
                   <StateCard
                     title="No recorded activity"
                     text="Piku didn't note any screen time on this day — you may have been away, resting, or Piku wasn't open."
                   />
-                ) : (
-                  <>
-                    <div className="today-section-label">
-                      <span>Apps visited ({dayApps.length})</span>
+                ) : selectedApp ? (
+                  /* --- Application Drill-Down: Individual Sessions --- */
+                  <div className="history-drill-region">
+                    <div className="history-drill-bar">
+                      <button
+                        type="button"
+                        className="history-drill-back"
+                        onClick={handleClearApp}
+                      >
+                        <ArrowLeft size={13} strokeWidth={2.2} />
+                        <span>All apps</span>
+                      </button>
+
+                      <span className="history-drill-summary">
+                        {dayTimeline.dataMode === "sessions"
+                          ? `${selectedAppSessions.length} ${
+                              selectedAppSessions.length === 1 ? "session" : "sessions"
+                            }`
+                          : "Hourly breakdown"}
+                      </span>
                     </div>
-                    <ul className="today-app-list history-app-scroll">
-                      {dayApps.map((app, idx) => {
+
+                    {dayTimeline.dataMode === "sessions" ? (
+                      selectedAppSessions.length > 0 ? (
+                        <ul
+                          ref={dayListScrollRef}
+                          className="history-session-list history-app-scroll"
+                          aria-label={`${selectedApp.displayName} sessions`}
+                        >
+                          {selectedAppSessions.map((sess) => {
+                            const isSelected = selectedSessionId === sess.id;
+                            const color = appColorMap.get(sess.appId) ?? "var(--color-mint)";
+                            return (
+                              <li key={sess.id}>
+                                <button
+                                  type="button"
+                                  className={`history-session-row${
+                                    isSelected ? " is-selected" : ""
+                                  }`}
+                                  onClick={() =>
+                                    setSelectedSessionId(isSelected ? null : sess.id)
+                                  }
+                                >
+                                  <span
+                                    className="history-session-swatch"
+                                    style={{ backgroundColor: color }}
+                                    aria-hidden="true"
+                                  />
+                                  <span className="history-session-range">
+                                    {formatSessionRangeFull(
+                                      sess.startSecOfDay,
+                                      sess.endSecOfDay
+                                    )}
+                                    {sess.isActive && (
+                                      <span className="history-live-tag">Active</span>
+                                    )}
+                                    {sess.clippedStart && (
+                                      <span className="history-clip-tag">cont.</span>
+                                    )}
+                                  </span>
+                                  <span className="history-session-dur">
+                                    {formatDuration(sess.durationSecs)}
+                                  </span>
+                                </button>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      ) : (
+                        <div className="history-legacy-note">
+                          <Clock size={14} strokeWidth={2} />
+                          <span>
+                            Earlier time for {selectedApp.displayName} was recorded as hourly
+                            totals before session tracking started.
+                          </span>
+                        </div>
+                      )
+                    ) : (
+                      /* Legacy hourly-only historical day for this app */
+                      <div className="history-drill-legacy">
+                        <div className="history-legacy-note">
+                          <Clock size={13} strokeWidth={2} />
+                          <span>
+                            Recorded before session tracking — showing hourly totals.
+                          </span>
+                        </div>
+                        <ul
+                          ref={dayListScrollRef}
+                          className="history-session-list history-app-scroll"
+                        >
+                          {selectedAppHourly.map(({ hour, secs }) => (
+                            <li key={hour} className="history-session-row is-static">
+                              <span
+                                className="history-session-swatch"
+                                style={{
+                                  backgroundColor:
+                                    appColorMap.get(selectedApp.appId) ?? "var(--color-mint)",
+                                }}
+                                aria-hidden="true"
+                              />
+                              <span className="history-session-range">
+                                {formatHourLabel(hour)} – {formatHourLabel((hour + 1) % 24)}
+                              </span>
+                              <span className="history-session-dur">
+                                {formatDuration(secs)}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  /* --- All Applications List (Click any app to drill into its sessions) --- */
+                  <>
+                    <div className="history-list-heading">
+                      <span className="history-list-title">Apps visited ({dayApps.length})</span>
+                      <span className="history-tap-hint">Tap an app to filter</span>
+                    </div>
+                    <ul
+                      ref={dayListScrollRef}
+                      className="history-app-card-list history-app-scroll"
+                    >
+                      {dayApps.map((app) => {
                         const pct = computeRelativeBarPercent(app.activeSecs, dayMaxAppSecs);
-                        const color = APP_BAR_COLORS[idx] ?? APP_BAR_COLORS[3];
+                        const color = appColorMap.get(app.appId) ?? "var(--color-peach)";
                         return (
-                          <li key={app.appId} className="today-app-row is-compact">
-                            <HistoryAppIcon app={app} />
-                            <div className="today-app-main">
-                              <div className="today-app-meta">
-                                <span className="today-app-name" title={app.displayName}>
-                                  {app.displayName}
-                                </span>
-                                <span className="today-app-time">
-                                  {formatDuration(app.activeSecs)}
-                                </span>
+                          <li key={app.appId}>
+                            <button
+                              type="button"
+                              className="history-app-card-row"
+                              onClick={() => handleSelectApp(app.appId)}
+                            >
+                              <HistoryAppIcon app={app} tintColor={color} />
+                              <div className="today-app-main">
+                                <div className="today-app-meta">
+                                  <span className="today-app-name" title={app.displayName}>
+                                    {app.displayName}
+                                  </span>
+                                  <span className="today-app-time-chevron">
+                                    <span className="today-app-time">
+                                      {formatDuration(app.activeSecs)}
+                                    </span>
+                                    <ChevronRight
+                                      size={14}
+                                      strokeWidth={2}
+                                      className="today-app-chevron"
+                                      aria-hidden="true"
+                                    />
+                                  </span>
+                                </div>
+                                <div className="today-bar-track" aria-hidden="true">
+                                  <div
+                                    className="today-bar-fill"
+                                    style={{ width: `${pct}%`, backgroundColor: color }}
+                                  />
+                                </div>
                               </div>
-                              <div className="today-bar-track" aria-hidden="true">
-                                <div
-                                  className="today-bar-fill"
-                                  style={{ width: `${pct}%`, backgroundColor: color }}
-                                />
-                              </div>
-                            </div>
+                            </button>
                           </li>
                         );
                       })}
@@ -437,7 +557,7 @@ export function HistoryView({
                 )}
               </div>
             </>
-          )}
+          ) : null}
         </div>
       )}
 
@@ -694,7 +814,7 @@ export function HistoryView({
                       </strong>
                     </span>
                   ) : (
-                    <span>Tap any day to open its journal page</span>
+                    <span>Tap any day to open its 24-hour clock</span>
                   )}
                 </div>
               </div>

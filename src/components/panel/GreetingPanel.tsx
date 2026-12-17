@@ -26,16 +26,15 @@ function modeNeedsPetVisual(mode: PanelMode): boolean {
 }
 
 const GREETING_SIZE = { width: 348, height: 268 };
-const TODAY_COMPACT_SIZE = { width: 380, height: 472 };
-const TODAY_EXPANDED_SIZE = { width: 380, height: 584 };
-const HISTORY_SIZE = { width: 412, height: 576 };
+const TODAY_SIZE = { width: 380, height: 472 };
+const HISTORY_SIZE = { width: 428, height: 632 };
 const PREFERENCES_SIZE = { width: 368, height: 428 };
 
-function sizeForState(mode: PanelMode, expandedAllApps: boolean) {
+function sizeForState(mode: PanelMode) {
   if (mode === "greeting") return GREETING_SIZE;
   if (mode === "preferences") return PREFERENCES_SIZE;
   if (mode === "history") return HISTORY_SIZE;
-  return expandedAllApps ? TODAY_EXPANDED_SIZE : TODAY_COMPACT_SIZE;
+  return TODAY_SIZE;
 }
 
 function getInitialMode(): PanelMode {
@@ -54,8 +53,8 @@ function timeGreeting(): string {
 
 export function GreetingPanel() {
   const [mode, setMode] = useState<PanelMode>(getInitialMode);
-  const [expandedAllApps, setExpandedAllApps] = useState(false);
-  const lastSizeRef = useRef(sizeForState(getInitialMode(), false));
+  const [historyInitialAppId, setHistoryInitialAppId] = useState<number | null>(null);
+  const lastSizeRef = useRef(sizeForState(getInitialMode()));
   const [summary, setSummary] = useState<DaySummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -146,7 +145,6 @@ export function GreetingPanel() {
         const nextMode = getInitialMode();
         setGreeting(timeGreeting());
         setMode(nextMode);
-        setExpandedAllApps(false);
         void fetchToday();
         if (modeNeedsPetVisual(nextMode)) {
           pendingPlayRef.current = nextMode === "greeting" ? "wave" : null;
@@ -168,7 +166,6 @@ export function GreetingPanel() {
           nextView === "history" ||
           nextView === "preferences"
         ) {
-          setExpandedAllApps(false);
           setMode(nextView);
         }
       });
@@ -223,7 +220,7 @@ export function GreetingPanel() {
   }, [mode, ensureEngineLoaded]);
 
   useEffect(() => {
-    const target = sizeForState(mode, expandedAllApps);
+    const target = sizeForState(mode);
     if (
       target.width === lastSizeRef.current.width &&
       target.height === lastSizeRef.current.height
@@ -232,7 +229,7 @@ export function GreetingPanel() {
     }
     lastSizeRef.current = target;
     void invoke("resize_panel", target);
-  }, [mode, expandedAllApps]);
+  }, [mode]);
 
   const handleClose = () => {
     void invoke("close_panel");
@@ -244,23 +241,24 @@ export function GreetingPanel() {
     } else {
       pendingPlayRef.current = "happy";
     }
-    setExpandedAllApps(false);
     setMode("today");
     void fetchToday();
   };
 
   const handleOpenHistory = () => {
+    setHistoryInitialAppId(null);
+    setMode("history");
+  };
+
+  const handleSelectTodayApp = (appId: number) => {
+    setHistoryInitialAppId(appId);
     setMode("history");
   };
 
   const handleBackToToday = () => {
-    setExpandedAllApps(false);
+    setHistoryInitialAppId(null);
     setMode("today");
     void fetchToday();
-  };
-
-  const handleToggleExpand = () => {
-    setExpandedAllApps((prev) => !prev);
   };
 
   if (mode === "preferences") {
@@ -276,6 +274,7 @@ export function GreetingPanel() {
       <main className="panel-shell">
         <HistoryView
           initialDate={summary?.date}
+          initialAppId={historyInitialAppId}
           onBackToToday={handleBackToToday}
           onClose={handleClose}
         />
@@ -290,10 +289,9 @@ export function GreetingPanel() {
           summary={summary}
           loading={loading}
           error={error}
-          expanded={expandedAllApps}
           engine={engine}
-          onToggleExpand={handleToggleExpand}
           onRetry={() => void fetchToday()}
+          onSelectApp={handleSelectTodayApp}
           onOpenHistory={handleOpenHistory}
           onClose={handleClose}
         />

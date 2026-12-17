@@ -18,6 +18,39 @@ export interface DailyTotal {
   totalSecs: number;
 }
 
+export interface SessionSegment {
+  id: number;
+  appId: number;
+  exeName: string;
+  displayName: string;
+  iconDataUrl: string | null;
+  startedAtMs: number;
+  endedAtMs: number;
+  clippedStartMs: number;
+  clippedEndMs: number;
+  startSecOfDay: number;
+  endSecOfDay: number;
+  dayDurationSecs: number;
+  durationSecs: number;
+  isActive: boolean;
+  clippedStart: boolean;
+  clippedEnd: boolean;
+}
+
+export type TimelineDataMode = "sessions" | "hourly_only" | "empty";
+
+export interface DayTimeline {
+  date: string; // YYYY-MM-DD
+  dataMode: TimelineDataMode;
+  totalSecs: number;
+  sessionTotalSecs: number;
+  hasPreSessionHourly: boolean;
+  apps: AppUsage[];
+  hourlySecs: number[]; // length 24
+  appHourlySecs: Record<string, number[]>; // appId -> length 24
+  sessions: SessionSegment[];
+}
+
 export interface AppSettings {
   trackingPaused: boolean;
   petVisible: boolean;

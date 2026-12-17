@@ -1,4 +1,4 @@
-use chrono::{Datelike, Duration, Local, NaiveDate};
+use chrono::{Datelike, Duration, Local, NaiveDate, TimeZone};
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -7,7 +7,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 /// Current SQLite schema version stored in `PRAGMA user_version`.
-pub const CURRENT_SCHEMA_VERSION: i32 = 1;
+/// v1: apps, usage_hourly, settings
+/// v2: adds usage_sessions for exact application session boundaries & 24h timeline
+pub const CURRENT_SCHEMA_VERSION: i32 = 2;
 
 const BACKUP_DIR_NAME: &str = "backups";
 const QUARANTINE_DIR_NAME: &str = "quarantine";
@@ -62,6 +64,64 @@ pub struct DaySummary {
 pub struct DailyTotal {
     pub date: String,
     pub total_secs: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionSegment {
+    pub id: i64,
+    pub app_id: i64,
+    pub exe_name: String,
+    pub display_name: String,
+    pub icon_data_url: Option<String>,
+    pub started_at_ms: i64,
+    pub ended_at_ms: i64,
+    pub clipped_start_ms: i64,
+    pub clipped_end_ms: i64,
+    pub start_sec_of_day: i64,
+    pub end_sec_of_day: i64,
+    pub day_duration_secs: i64,
+    pub duration_secs: i64,
+    pub is_active: bool,
+    pub clipped_start: bool,
+    pub clipped_end: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DayTimeline {
+    pub date: String,
+    pub data_mode: String, // "sessions" | "hourly_only" | "empty"
+    pub total_secs: i64,
+    pub session_total_secs: i64,
+    pub has_pre_session_hourly: bool,
+    pub apps: Vec<AppUsage>,
+    pub hourly_secs: Vec<i64>,
+    pub app_hourly_secs: HashMap<i64, Vec<i64>>,
+    pub sessions: Vec<SessionSegment>,
+}
+
+/// Atomic session mutation queued by `TrackerCore` and committed alongside `usage_hourly` deltas.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SessionOp {
+    UpsertOpen {
+        exe_name: String,
+        exe_path: Option<String>,
+        display_name: String,
+        started_at_ms: i64,
+        last_seen_at_ms: i64,
+    },
+    Close {
+        exe_name: String,
+        exe_path: Option<String>,
+        display_name: String,
+        started_at_ms: i64,
+        ended_at_ms: i64,
+    },
+    TrimIdleTail {
+        idle_start_ms: i64,
+        now_ms: i64,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -350,6 +410,21 @@ impl Database {
                 key           TEXT PRIMARY KEY,
                 value         TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS usage_sessions (
+                id              INTEGER PRIMARY KEY AUTOINCREMENT,
+                app_id          INTEGER NOT NULL REFERENCES apps(id),
+                started_at_ms   INTEGER NOT NULL,
+                ended_at_ms     INTEGER,
+                duration_ms     INTEGER NOT NULL DEFAULT 0 CHECK (duration_ms >= 0),
+                last_seen_at_ms INTEGER NOT NULL,
+                created_at_ms   INTEGER NOT NULL,
+                CHECK (ended_at_ms IS NULL OR ended_at_ms >= started_at_ms)
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_sessions_started ON usage_sessions(started_at_ms);
+            CREATE INDEX IF NOT EXISTS idx_sessions_ended   ON usage_sessions(ended_at_ms);
+            CREATE INDEX IF NOT EXISTS idx_sessions_app_time ON usage_sessions(app_id, started_at_ms);
             ",
         )
         .map_err(|e| format!("init sqlite schema: {e}"))?;
@@ -361,6 +436,21 @@ impl Database {
             conn.execute_batch(&format!("PRAGMA user_version = {CURRENT_SCHEMA_VERSION};"))
                 .map_err(|e| format!("set user_version: {e}"))?;
         }
+
+        // Crash recovery: finalize any orphaned open sessions left by an unexpected termination.
+        // Uses last_seen_at_ms (the last persisted heartbeat) so offline downtime is never counted.
+        conn.execute_batch(
+            "
+            UPDATE usage_sessions
+            SET ended_at_ms = MAX(started_at_ms, last_seen_at_ms),
+                duration_ms = MAX(0, MAX(started_at_ms, last_seen_at_ms) - started_at_ms)
+            WHERE ended_at_ms IS NULL;
+
+            DELETE FROM usage_sessions
+            WHERE ended_at_ms IS NOT NULL AND duration_ms <= 0;
+            ",
+        )
+        .map_err(|e| format!("recover orphaned sessions: {e}"))?;
 
         Ok(Self {
             conn: Mutex::new(conn),
@@ -508,13 +598,27 @@ impl Database {
 
     /// Transactionally apply both active-usage additions and idle-tail deductions in one commit.
     /// Deductions clamp safely at 0 and prune zeroed rows so totals can never become negative.
+    #[cfg(test)]
     pub fn flush_usage_delta(
         &self,
         additions: &HashMap<UsageBucketKey, PendingBucketEntry>,
         deductions: &HashMap<UsageBucketKey, i64>,
         now_unix: i64,
     ) -> Result<Vec<(String, String)>, String> {
-        if additions.is_empty() && deductions.is_empty() {
+        self.flush_usage_and_sessions(additions, deductions, &[], now_unix)
+    }
+
+    /// Transactionally commit `usage_hourly` additions, `usage_hourly` idle-tail deductions,
+    /// AND `usage_sessions` mutations in ONE atomic SQLite transaction so hourly totals and
+    /// exact session boundaries stay strictly consistent even across crashes or idle rollbacks.
+    pub fn flush_usage_and_sessions(
+        &self,
+        additions: &HashMap<UsageBucketKey, PendingBucketEntry>,
+        deductions: &HashMap<UsageBucketKey, i64>,
+        session_ops: &[SessionOp],
+        now_unix: i64,
+    ) -> Result<Vec<(String, String)>, String> {
+        if additions.is_empty() && deductions.is_empty() && session_ops.is_empty() {
             return Ok(Vec::new());
         }
 
@@ -525,68 +629,22 @@ impl Database {
 
         let mut app_id_cache: HashMap<String, i64> = HashMap::new();
         let mut needs_icon: Vec<(String, String)> = Vec::new();
+        let now_ms = now_unix * 1000;
 
         for (key, entry) in additions {
             if entry.active_secs <= 0 || key.local_hour > 23 {
                 continue;
             }
 
-            let app_id = if let Some(&id) = app_id_cache.get(&key.exe_name) {
-                id
-            } else {
-                let existing: Option<(i64, Option<String>, String, Option<String>)> = tx
-                    .query_row(
-                        "SELECT id, exe_path, display_name, icon_hash FROM apps WHERE exe_name = ?1",
-                        params![key.exe_name],
-                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-                    )
-                    .optional()
-                    .map_err(|e| format!("lookup app: {e}"))?;
-
-                let id = if let Some((id, old_path, old_name, icon_hash)) = existing {
-                    let should_update_path =
-                        entry.exe_path.is_some() && entry.exe_path != old_path;
-                    let should_update_name =
-                        !entry.display_name.is_empty()
-                            && entry.display_name != "Unknown App"
-                            && old_name == "Unknown App";
-
-                    if should_update_path || should_update_name {
-                        let new_path = entry.exe_path.as_ref().or(old_path.as_ref());
-                        let new_name = if should_update_name {
-                            &entry.display_name
-                        } else {
-                            &old_name
-                        };
-                        tx.execute(
-                            "UPDATE apps SET exe_path = ?1, display_name = ?2 WHERE id = ?3",
-                            params![new_path, new_name, id],
-                        )
-                        .map_err(|e| format!("update app metadata: {e}"))?;
-                    }
-
-                    if icon_hash.is_none() {
-                        if let Some(p) = entry.exe_path.as_ref().or(old_path.as_ref()) {
-                            needs_icon.push((key.exe_name.clone(), p.clone()));
-                        }
-                    }
-                    id
-                } else {
-                    tx.execute(
-                        "INSERT INTO apps (exe_name, exe_path, display_name, icon_hash, first_seen_at)
-                         VALUES (?1, ?2, ?3, NULL, ?4)",
-                        params![key.exe_name, entry.exe_path, entry.display_name, now_unix],
-                    )
-                    .map_err(|e| format!("insert app: {e}"))?;
-                    let new_id = tx.last_insert_rowid();
-                    if let Some(p) = &entry.exe_path {
-                        needs_icon.push((key.exe_name.clone(), p.clone()));
-                    }
-                    new_id
-                };
-                app_id_cache.insert(key.exe_name.clone(), id);
-                id
-            };
+            let app_id = ensure_app_in_tx(
+                &tx,
+                &mut app_id_cache,
+                &mut needs_icon,
+                &key.exe_name,
+                entry.exe_path.as_deref(),
+                &entry.display_name,
+                now_unix,
+            )?;
 
             tx.execute(
                 "INSERT INTO usage_hourly (local_date, local_hour, app_id, active_secs)
@@ -638,6 +696,159 @@ impl Database {
                 params![key.local_date, key.local_hour as i64, app_id],
             )
             .map_err(|e| format!("prune empty usage_hourly: {e}"))?;
+        }
+
+        for op in session_ops {
+            match op {
+                SessionOp::UpsertOpen {
+                    exe_name,
+                    exe_path,
+                    display_name,
+                    started_at_ms,
+                    last_seen_at_ms,
+                } => {
+                    let app_id = ensure_app_in_tx(
+                        &tx,
+                        &mut app_id_cache,
+                        &mut needs_icon,
+                        exe_name,
+                        exe_path.as_deref(),
+                        display_name,
+                        now_unix,
+                    )?;
+                    let safe_last = (*last_seen_at_ms).max(*started_at_ms);
+                    let dur_ms = (safe_last - *started_at_ms).max(0);
+
+                    let existing_id: Option<i64> = tx
+                        .query_row(
+                            "SELECT id FROM usage_sessions
+                             WHERE app_id = ?1 AND started_at_ms = ?2
+                             ORDER BY id DESC LIMIT 1",
+                            params![app_id, started_at_ms],
+                            |r| r.get(0),
+                        )
+                        .optional()
+                        .map_err(|e| format!("lookup open session: {e}"))?;
+
+                    if let Some(sid) = existing_id {
+                        tx.execute(
+                            "UPDATE usage_sessions
+                             SET last_seen_at_ms = MAX(last_seen_at_ms, ?1),
+                                 duration_ms = MAX(duration_ms, ?2)
+                             WHERE id = ?3 AND ended_at_ms IS NULL",
+                            params![safe_last, dur_ms, sid],
+                        )
+                        .map_err(|e| format!("update open session: {e}"))?;
+                    } else {
+                        // Invariant: never allow two concurrent open sessions
+                        tx.execute(
+                            "UPDATE usage_sessions
+                             SET ended_at_ms = MIN(?1, MAX(started_at_ms, last_seen_at_ms)),
+                                 last_seen_at_ms = MIN(?1, MAX(started_at_ms, last_seen_at_ms)),
+                                 duration_ms = MAX(0, MIN(?1, MAX(started_at_ms, last_seen_at_ms)) - started_at_ms)
+                             WHERE ended_at_ms IS NULL",
+                            params![started_at_ms],
+                        )
+                        .map_err(|e| format!("close stray open session: {e}"))?;
+                        tx.execute(
+                            "DELETE FROM usage_sessions WHERE ended_at_ms IS NOT NULL AND duration_ms <= 0",
+                            [],
+                        )
+                        .map_err(|e| format!("prune empty stray session: {e}"))?;
+
+                        tx.execute(
+                            "INSERT INTO usage_sessions (app_id, started_at_ms, ended_at_ms, duration_ms, last_seen_at_ms, created_at_ms)
+                             VALUES (?1, ?2, NULL, ?3, ?4, ?5)",
+                            params![app_id, started_at_ms, dur_ms, safe_last, now_ms],
+                        )
+                        .map_err(|e| format!("insert open session: {e}"))?;
+                    }
+                }
+                SessionOp::Close {
+                    exe_name,
+                    exe_path,
+                    display_name,
+                    started_at_ms,
+                    ended_at_ms,
+                } => {
+                    let dur_ms = (*ended_at_ms - *started_at_ms).max(0);
+                    let app_id = ensure_app_in_tx(
+                        &tx,
+                        &mut app_id_cache,
+                        &mut needs_icon,
+                        exe_name,
+                        exe_path.as_deref(),
+                        display_name,
+                        now_unix,
+                    )?;
+
+                    let existing_id: Option<i64> = tx
+                        .query_row(
+                            "SELECT id FROM usage_sessions
+                             WHERE app_id = ?1 AND started_at_ms = ?2
+                             ORDER BY id DESC LIMIT 1",
+                            params![app_id, started_at_ms],
+                            |r| r.get(0),
+                        )
+                        .optional()
+                        .map_err(|e| format!("lookup closing session: {e}"))?;
+
+                    if dur_ms <= 0 {
+                        if let Some(sid) = existing_id {
+                            tx.execute("DELETE FROM usage_sessions WHERE id = ?1", params![sid])
+                                .map_err(|e| format!("delete zero-duration session: {e}"))?;
+                        }
+                    } else if let Some(sid) = existing_id {
+                        tx.execute(
+                            "UPDATE usage_sessions
+                             SET ended_at_ms = ?1, last_seen_at_ms = ?1, duration_ms = ?2
+                             WHERE id = ?3",
+                            params![ended_at_ms, dur_ms, sid],
+                        )
+                        .map_err(|e| format!("close existing session: {e}"))?;
+                    } else {
+                        tx.execute(
+                            "INSERT INTO usage_sessions (app_id, started_at_ms, ended_at_ms, duration_ms, last_seen_at_ms, created_at_ms)
+                             VALUES (?1, ?2, ?3, ?4, ?3, ?5)",
+                            params![app_id, started_at_ms, ended_at_ms, dur_ms, now_ms],
+                        )
+                        .map_err(|e| format!("insert closed session: {e}"))?;
+                    }
+                }
+                SessionOp::TrimIdleTail {
+                    idle_start_ms,
+                    now_ms: tail_end_ms,
+                } => {
+                    if tail_end_ms <= idle_start_ms {
+                        continue;
+                    }
+                    // 1. Delete sessions wholly contained inside the inactive tail
+                    tx.execute(
+                        "DELETE FROM usage_sessions
+                         WHERE started_at_ms >= ?1 AND COALESCE(ended_at_ms, last_seen_at_ms) <= ?2",
+                        params![idle_start_ms, tail_end_ms],
+                    )
+                    .map_err(|e| format!("delete idle-tail sessions: {e}"))?;
+
+                    // 2. Trim sessions that started before idle_start_ms and extended past it
+                    tx.execute(
+                        "UPDATE usage_sessions
+                         SET ended_at_ms = ?1,
+                             last_seen_at_ms = ?1,
+                             duration_ms = MAX(0, ?1 - started_at_ms)
+                         WHERE started_at_ms < ?1 AND COALESCE(ended_at_ms, last_seen_at_ms) > ?1",
+                        params![idle_start_ms],
+                    )
+                    .map_err(|e| format!("trim idle-tail session: {e}"))?;
+
+                    // 3. Prune any zeroed rows
+                    tx.execute(
+                        "DELETE FROM usage_sessions WHERE ended_at_ms IS NOT NULL AND duration_ms <= 0",
+                        [],
+                    )
+                    .map_err(|e| format!("prune empty trimmed sessions: {e}"))?;
+                }
+            }
         }
 
         tx.commit().map_err(|e| format!("commit flush tx: {e}"))?;
@@ -729,6 +940,154 @@ impl Database {
             total_secs,
             apps,
             hourly_secs,
+        })
+    }
+
+    /// Return the exact 24-hour activity timeline for local date `YYYY-MM-DD`, combining
+    /// session-level records (`usage_sessions`, clipped cleanly to local midnight boundaries)
+    /// with hourly aggregates (`usage_hourly`) for pre-v0.3 historical days.
+    pub fn get_day_timeline(&self, date: &str) -> Result<DayTimeline, String> {
+        validate_iso_date(date)?;
+        let summary = self.get_day_summary(date)?;
+        let (day_start_ms, day_end_ms) = local_day_bounds_ms(date)?;
+        let day_duration_secs = ((day_end_ms - day_start_ms) / 1000).max(1);
+
+        let conn = self.conn.lock().expect("db mutex poisoned");
+
+        // Per-app hourly arrays (useful when inspecting pre-session historical days by app)
+        let mut app_hourly_secs: HashMap<i64, Vec<i64>> = HashMap::new();
+        {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT app_id, local_hour, active_secs
+                     FROM usage_hourly
+                     WHERE local_date = ?1 AND active_secs > 0",
+                )
+                .map_err(|e| format!("prepare app_hourly: {e}"))?;
+            let rows = stmt
+                .query_map(params![date], |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, i64>(1)?,
+                        r.get::<_, i64>(2)?,
+                    ))
+                })
+                .map_err(|e| format!("query app_hourly: {e}"))?;
+            for row in rows {
+                let (app_id, hour, secs) = row.map_err(|e| format!("read app_hourly: {e}"))?;
+                if (0..24).contains(&hour) {
+                    let entry = app_hourly_secs
+                        .entry(app_id)
+                        .or_insert_with(|| vec![0i64; 24]);
+                    entry[hour as usize] = secs;
+                }
+            }
+        }
+
+        // Indexed session query overlapping [day_start_ms, day_end_ms)
+        let mut icon_cache: HashMap<String, Option<String>> = HashMap::new();
+        let mut sessions = Vec::new();
+        let mut session_total_secs: i64 = 0;
+        {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT s.id, s.app_id, a.exe_name, a.display_name, a.icon_hash,
+                            s.started_at_ms, s.ended_at_ms, s.last_seen_at_ms
+                     FROM usage_sessions s
+                     INNER JOIN apps a ON a.id = s.app_id
+                     WHERE s.started_at_ms < ?2
+                       AND COALESCE(s.ended_at_ms, s.last_seen_at_ms) > ?1
+                     ORDER BY s.started_at_ms ASC, s.id ASC",
+                )
+                .map_err(|e| format!("prepare day sessions: {e}"))?;
+
+            let rows = stmt
+                .query_map(params![day_start_ms, day_end_ms], |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, i64>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, Option<String>>(4)?,
+                        r.get::<_, i64>(5)?,
+                        r.get::<_, Option<i64>>(6)?,
+                        r.get::<_, i64>(7)?,
+                    ))
+                })
+                .map_err(|e| format!("query day sessions: {e}"))?;
+
+            for row in rows {
+                let (id, app_id, exe_name, display_name, icon_hash, started_at_ms, ended_opt, last_seen_at_ms) =
+                    row.map_err(|e| format!("read day session row: {e}"))?;
+
+                let is_active = ended_opt.is_none();
+                let effective_end_ms = ended_opt.unwrap_or(last_seen_at_ms).max(started_at_ms);
+                let clipped_start_ms = started_at_ms.max(day_start_ms);
+                let clipped_end_ms = effective_end_ms.min(day_end_ms);
+                let clipped_dur_ms = (clipped_end_ms - clipped_start_ms).max(0);
+                if clipped_dur_ms <= 0 {
+                    continue;
+                }
+
+                let duration_secs = clipped_dur_ms / 1000;
+                if duration_secs <= 0 {
+                    continue;
+                }
+
+                let start_sec_of_day = ((clipped_start_ms - day_start_ms) / 1000).clamp(0, day_duration_secs);
+                let end_sec_of_day = ((clipped_end_ms - day_start_ms) / 1000).clamp(start_sec_of_day, day_duration_secs);
+
+                let icon_data_url = match icon_hash {
+                    Some(ref h) => icon_cache
+                        .entry(h.clone())
+                        .or_insert_with(|| self.read_icon_data_url(h))
+                        .clone(),
+                    None => None,
+                };
+
+                session_total_secs += duration_secs;
+                sessions.push(SessionSegment {
+                    id,
+                    app_id,
+                    exe_name,
+                    display_name,
+                    icon_data_url,
+                    started_at_ms,
+                    ended_at_ms: effective_end_ms,
+                    clipped_start_ms,
+                    clipped_end_ms,
+                    start_sec_of_day,
+                    end_sec_of_day,
+                    day_duration_secs,
+                    duration_secs,
+                    is_active,
+                    clipped_start: started_at_ms < day_start_ms,
+                    clipped_end: effective_end_ms > day_end_ms,
+                });
+            }
+        }
+
+        let total_secs = summary.total_secs.max(session_total_secs);
+        let data_mode = if !sessions.is_empty() {
+            "sessions".to_string()
+        } else if total_secs > 0 {
+            "hourly_only".to_string()
+        } else {
+            "empty".to_string()
+        };
+        let has_pre_session_hourly =
+            !sessions.is_empty() && summary.total_secs > session_total_secs + 60;
+
+        Ok(DayTimeline {
+            date: summary.date,
+            data_mode,
+            total_secs,
+            session_total_secs,
+            has_pre_session_hourly,
+            apps: summary.apps,
+            hourly_secs: summary.hourly_secs,
+            app_hourly_secs,
+            sessions,
         })
     }
 
@@ -997,6 +1356,97 @@ impl Database {
         }
         Some(format!("data:image/png;base64,{}", encode_base64(&bytes)))
     }
+}
+
+fn ensure_app_in_tx(
+    tx: &rusqlite::Transaction<'_>,
+    app_id_cache: &mut HashMap<String, i64>,
+    needs_icon: &mut Vec<(String, String)>,
+    exe_name: &str,
+    exe_path: Option<&str>,
+    display_name: &str,
+    now_unix: i64,
+) -> Result<i64, String> {
+    if let Some(&id) = app_id_cache.get(exe_name) {
+        return Ok(id);
+    }
+
+    let existing: Option<(i64, Option<String>, String, Option<String>)> = tx
+        .query_row(
+            "SELECT id, exe_path, display_name, icon_hash FROM apps WHERE exe_name = ?1",
+            params![exe_name],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .optional()
+        .map_err(|e| format!("lookup app: {e}"))?;
+
+    let id = if let Some((id, old_path, old_name, icon_hash)) = existing {
+        let should_update_path = exe_path.is_some() && exe_path != old_path.as_deref();
+        let should_update_name =
+            !display_name.is_empty() && display_name != "Unknown App" && old_name == "Unknown App";
+
+        if should_update_path || should_update_name {
+            let new_path = exe_path.or(old_path.as_deref());
+            let new_name = if should_update_name {
+                display_name
+            } else {
+                &old_name
+            };
+            tx.execute(
+                "UPDATE apps SET exe_path = ?1, display_name = ?2 WHERE id = ?3",
+                params![new_path, new_name, id],
+            )
+            .map_err(|e| format!("update app metadata: {e}"))?;
+        }
+
+        if icon_hash.is_none() {
+            if let Some(p) = exe_path.or(old_path.as_deref()) {
+                needs_icon.push((exe_name.to_string(), p.to_string()));
+            }
+        }
+        id
+    } else {
+        tx.execute(
+            "INSERT INTO apps (exe_name, exe_path, display_name, icon_hash, first_seen_at)
+             VALUES (?1, ?2, ?3, NULL, ?4)",
+            params![exe_name, exe_path, display_name, now_unix],
+        )
+        .map_err(|e| format!("insert app: {e}"))?;
+        let new_id = tx.last_insert_rowid();
+        if let Some(p) = exe_path {
+            needs_icon.push((exe_name.to_string(), p.to_string()));
+        }
+        new_id
+    };
+
+    app_id_cache.insert(exe_name.to_string(), id);
+    Ok(id)
+}
+
+fn local_day_bounds_ms(date_str: &str) -> Result<(i64, i64), String> {
+    let date = NaiveDate::parse_from_str(date_str, "%Y-%m-%d")
+        .map_err(|_| format!("invalid date '{date_str}', expected YYYY-MM-DD"))?;
+    let next_date = date + Duration::days(1);
+
+    let start_naive = date
+        .and_hms_opt(0, 0, 0)
+        .ok_or_else(|| format!("invalid midnight start for {date_str}"))?;
+    let end_naive = next_date
+        .and_hms_opt(0, 0, 0)
+        .ok_or_else(|| format!("invalid midnight end for {date_str}"))?;
+
+    let start_dt = Local
+        .from_local_datetime(&start_naive)
+        .earliest()
+        .or_else(|| Local.from_local_datetime(&start_naive).latest())
+        .ok_or_else(|| format!("could not resolve local start for {date_str}"))?;
+    let end_dt = Local
+        .from_local_datetime(&end_naive)
+        .earliest()
+        .or_else(|| Local.from_local_datetime(&end_naive).latest())
+        .ok_or_else(|| format!("could not resolve local end for {date_str}"))?;
+
+    Ok((start_dt.timestamp() * 1000, end_dt.timestamp() * 1000))
 }
 
 fn verify_connection_integrity(conn: &Connection) -> Result<(), String> {

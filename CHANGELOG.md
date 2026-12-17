@@ -4,6 +4,20 @@ All notable changes to Piku are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and Piku adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-17
+
+Precision session-level application tracking, interactive 24-hour circular activity timeline, and application drill-down.
+
+### Added
+- **Session-level SQLite persistence (`PRAGMA user_version = 2`):** Added `usage_sessions` (`started_at_ms`, `ended_at_ms`, `duration_ms`, `last_seen_at_ms`, `created_at_ms` in UTC epoch milliseconds) with indexes on start, end, and `(app_id, started_at_ms)` while preserving all existing `usage_hourly` data and rolling backups.
+- **Atomic session + hourly tracking & crash recovery:** `TrackerCore` and `Database::flush_usage_and_sessions` now commit `usage_hourly` additions, idle-tail deductions, and `usage_sessions` updates/trims in one atomic transaction—handling app switching, multi-window merging, idle-tail session trimming/deletion, lock/unlock, sleep/hibernate jumps, midnight crossings, and startup finalization of orphaned open sessions.
+- **Interactive 24-hour activity clock (`ActivityClock24h`):** Added a circular 24-hour clock (`12 AM` top, `6 AM` right, `12 PM` bottom, `6 PM` left) in the Day view of the Activity Journal with pastel application arcs, smooth outward-positioned hover tooltips showing exact hovered time + session range + duration, cursor ring marker, and click-to-select session inspection.
+- **Application-level drill-down:** Clicking any application in **Today** or **Activity Journal (Day)** filters the 24-hour clock to that application and lists its individual chronological sessions (`start – end · duration`), with one-click return to the all-applications view.
+- **Honest historical data handling:** Pre-v0.3 dates with only `usage_hourly` records render as clearly labeled `Hourly summary` blocks without fabricating exact session start/end timestamps.
+
+### Changed
+- **Windows packaging:** Per-user Windows x64 NSIS installer updated to `Piku_0.3.0_x64-setup.exe`.
+
 ## [0.2.0] - 2026-11-25
 
 Production hand-illustrated Piku character library, expanded desktop animation states, and startup defaults.

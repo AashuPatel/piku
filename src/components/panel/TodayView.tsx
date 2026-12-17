@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { AppWindow, ChevronDown, ChevronRight, RefreshCw, X } from "lucide-react";
+import { AppWindow, ChevronRight, RefreshCw, X } from "lucide-react";
 import type { AnimationController } from "../../animation/controller";
 import type { SpriteStore } from "../../animation/spriteStore";
 import type { AppUsage, DaySummary } from "../../types/tracking";
@@ -14,13 +14,12 @@ interface TodayViewProps {
   summary: DaySummary | null;
   loading: boolean;
   error: string | null;
-  expanded: boolean;
   engine: {
     store: SpriteStore;
     controller: AnimationController;
   } | null;
-  onToggleExpand: () => void;
   onRetry: () => void;
+  onSelectApp: (appId: number) => void;
   onOpenHistory: () => void;
   onClose: () => void;
 }
@@ -30,8 +29,6 @@ const TOP_BAR_COLORS = [
   "var(--color-sky)",
   "var(--color-lavender)",
 ] as const;
-
-const EXTRA_BAR_COLOR = "var(--color-peach)";
 
 function AppIcon({ app }: { app: AppUsage }) {
   const [imgFailed, setImgFailed] = useState(false);
@@ -67,34 +64,50 @@ function AppUsageRow({
   maxSecs,
   barColor,
   compact = false,
+  onSelect,
 }: {
   app: AppUsage;
   maxSecs: number;
   barColor: string;
   compact?: boolean;
+  onSelect: (appId: number) => void;
 }) {
   const percent = computeRelativeBarPercent(app.activeSecs, maxSecs);
 
   return (
-    <li className={`today-app-row${compact ? " is-compact" : ""}`}>
-      <AppIcon app={app} />
-      <div className="today-app-main">
-        <div className="today-app-meta">
-          <span className="today-app-name" title={app.displayName}>
-            {app.displayName}
-          </span>
-          <span className="today-app-time">{formatDuration(app.activeSecs)}</span>
+    <li>
+      <button
+        type="button"
+        className={`today-app-row is-interactive${compact ? " is-compact" : ""}`}
+        onClick={() => onSelect(app.appId)}
+      >
+        <AppIcon app={app} />
+        <div className="today-app-main">
+          <div className="today-app-meta">
+            <span className="today-app-name" title={app.displayName}>
+              {app.displayName}
+            </span>
+            <span className="today-app-time-chevron">
+              <span className="today-app-time">{formatDuration(app.activeSecs)}</span>
+              <ChevronRight
+                size={13}
+                strokeWidth={2}
+                className="today-app-chevron"
+                aria-hidden="true"
+              />
+            </span>
+          </div>
+          <div className="today-bar-track" aria-hidden="true">
+            <div
+              className="today-bar-fill"
+              style={{
+                width: `${percent}%`,
+                backgroundColor: barColor,
+              }}
+            />
+          </div>
         </div>
-        <div className="today-bar-track" aria-hidden="true">
-          <div
-            className="today-bar-fill"
-            style={{
-              width: `${percent}%`,
-              backgroundColor: barColor,
-            }}
-          />
-        </div>
-      </div>
+      </button>
     </li>
   );
 }
@@ -103,10 +116,9 @@ export function TodayView({
   summary,
   loading,
   error,
-  expanded,
   engine,
-  onToggleExpand,
   onRetry,
+  onSelectApp,
   onOpenHistory,
   onClose,
 }: TodayViewProps) {
@@ -114,7 +126,6 @@ export function TodayView({
     ? [...summary.apps].sort((a, b) => b.activeSecs - a.activeSecs)
     : [];
   const topApps = rankedApps.slice(0, 3);
-  const extraApps = rankedApps.slice(3);
   const maxSecs = rankedApps[0]?.activeSecs ?? 0;
   const isEmpty = !loading && !error && (!summary || summary.totalSecs <= 0 || rankedApps.length === 0);
   const dateLabel = formatFriendlyDate(summary?.date);
@@ -225,48 +236,11 @@ export function TodayView({
                   key={app.appId}
                   app={app}
                   maxSecs={maxSecs}
-                  barColor={TOP_BAR_COLORS[index] ?? EXTRA_BAR_COLOR}
+                  barColor={TOP_BAR_COLORS[index] ?? "var(--color-peach)"}
+                  onSelect={onSelectApp}
                 />
               ))}
             </ul>
-
-            {extraApps.length > 0 && (
-              <div className="today-more-wrap">
-                <button
-                  type="button"
-                  className="today-expand-btn"
-                  aria-expanded={expanded}
-                  onClick={onToggleExpand}
-                >
-                  <span>
-                    {expanded
-                      ? "Show fewer apps"
-                      : `See all apps (${rankedApps.length})`}
-                  </span>
-                  <ChevronDown
-                    size={14}
-                    strokeWidth={2.2}
-                    className={`today-expand-chevron${expanded ? " is-open" : ""}`}
-                  />
-                </button>
-
-                <div className={`today-extra-collapse${expanded ? " is-open" : ""}`}>
-                  <div className="today-extra-inner">
-                    <ul className="today-app-list today-extra-list">
-                      {extraApps.map((app) => (
-                        <AppUsageRow
-                          key={app.appId}
-                          app={app}
-                          maxSecs={maxSecs}
-                          barColor={EXTRA_BAR_COLOR}
-                          compact
-                        />
-                      ))}
-                    </ul>
-                  </div>
-                </div>
-              </div>
-            )}
           </div>
         )}
       </div>
@@ -277,7 +251,7 @@ export function TodayView({
           className="today-history-link"
           onClick={onOpenHistory}
         >
-          <span>Want to wander through other days?</span>
+          <span>See all apps &amp; Other days</span>
           <ChevronRight size={14} strokeWidth={2} />
         </button>
       </footer>

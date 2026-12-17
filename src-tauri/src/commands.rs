@@ -1,4 +1,4 @@
-use crate::database::{AppSettings, AppSettingsPatch, DailyTotal, DaySummary};
+use crate::database::{AppSettings, AppSettingsPatch, DailyTotal, DaySummary, DayTimeline};
 use crate::state::AppState;
 use crate::windowing;
 use chrono::Local;
@@ -183,6 +183,14 @@ pub fn get_day_detail(app: AppHandle, date: String) -> Result<DaySummary, String
     state.flush_tracker();
     let db = state.db()?;
     db.get_day_summary(&date)
+}
+
+#[tauri::command]
+pub fn get_day_timeline(app: AppHandle, date: String) -> Result<DayTimeline, String> {
+    let state = app.state::<AppState>();
+    state.flush_tracker();
+    let db = state.db()?;
+    db.get_day_timeline(&date)
 }
 
 #[tauri::command]

@@ -1406,7 +1406,7 @@ pub fn open_panel_view(app: &AppHandle, view: &str) {
     let (init_w, init_h) = match safe_view {
         "preferences" => (368.0, 428.0),
         "today" => (380.0, 472.0),
-        "history" => (412.0, 576.0),
+        "history" => (428.0, 632.0),
         _ => (348.0, 268.0),
     };
 

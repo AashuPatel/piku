@@ -17,7 +17,7 @@ Local-first, private, and open source.
 
 [![Download Piku](https://img.shields.io/badge/Download-Piku-9BCFB2?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/AashuPatel/piku/releases/latest)
 
-<sub>Windows x64 installer &middot; Validated on Windows 11 x64 &middot; Early controlled beta (v0.2.0)</sub>
+<sub>Windows x64 installer &middot; Validated on Windows 11 x64 &middot; Early controlled beta (v0.3.0)</sub>
 
 </div>
 
@@ -63,7 +63,8 @@ Piku lives quietly on your Windows desktop—above your wallpaper, behind your w
 - **Automatic foreground tracking** — Quietly records active Windows applications, including UWP/packaged apps, while excluding the desktop, taskbar, and Windows shell overlays.
 - **Accurate idle & lock handling** — Piku yawns and falls asleep after 2 minutes of inactivity; screen-time tracking detects locked screens and rolls back inactive idle tails cleanly across periodic SQLite flushes so away time is not credited.
 - **Today summary** — Click Piku to check your total time today and your most visited applications with cached native icons and cozy empty/error illustrations.
-- **Day, Week & Month history** — Explore your 24-hour daily rhythm, 7-day breakdown, and monthly activity heatmap.
+- **24-hour circular activity clock & session drill-down** — Inspect exact application usage sessions across a 24-hour clock (`12 AM` – `12 PM`), hover any arc for exact time and session range, or tap any app in Today/History to filter to its individual sessions.
+- **Day, Week & Month history** — Explore your 24-hour circular timeline, 7-day breakdown, and monthly activity heatmap.
 - **24 hand-illustrated Piku animations** — Phased, timer-driven sprite animations (`144` frames) with smooth breathing, automatic late-night blanket mode (`10 PM – 5 AM` local time), silent periodic loops every 20–30 minutes, and persistent cozy speech bubbles (`17` moments, every 40–60 minutes) that stay until you hover or click Piku (or auto-vanish after 30 minutes).
 - **Customizable & unobtrusive** — Drag Piku anywhere on your desktop (steady drag pose), pick Small / Normal / Large size, launch on startup (enabled by default on fresh installs), pause tracking anytime, or hide Piku from the system tray.
 - **Local SQLite storage** — All history and preferences stay on your PC with WAL mode, integrity checks, and validated rolling local backups. No account or cloud dependency.
@@ -166,7 +167,7 @@ Read more in [docs/privacy.md](docs/privacy.md) and [docs/data-storage.md](docs/
 ## Installation
 
 1. Open [GitHub Releases](https://github.com/AashuPatel/piku/releases/latest).
-2. Download the latest Windows x64 installer (`Piku_0.2.0_x64-setup.exe`) and optionally verify its hash against `SHA256SUMS.txt`.
+2. Download the latest Windows x64 installer (`Piku_0.3.0_x64-setup.exe`) and optionally verify its hash against `SHA256SUMS.txt`.
 3. Run the installer. It installs per-user into `%LOCALAPPDATA%\Piku` without requiring administrator privileges.
 4. Launch **Piku** from the Start Menu or finish screen.
 5. Click Piku on your desktop or find the Piku icon in the Windows system tray to view your day, pause tracking, or open **Preferences**.
@@ -209,8 +210,10 @@ See [docs/building-from-source.md](docs/building-from-source.md) for full develo
 
 ## Roadmap
 
-**Implemented (v0.2.0 Beta)**
-- Transparent Windows desktop-layer pet with 24 hand-illustrated animations (`144` frames), phased lifecycles, steady static drag & position persistence, 2-minute yawn-to-sleep, automatic `10 PM – 5 AM` late-night blanket mode, silent periodic loops, persistent speech bubbles with mouse acknowledgement, updated v0.2.0 app/installer/tray icons, and tray controls
+**Implemented (v0.3.0 Beta)**
+- Precision session-level SQLite tracking (`usage_sessions`, schema v2) with atomic hourly parity, idle-tail session trimming, midnight clipping, and crash recovery
+- Interactive 24-hour circular activity clock with exact hover timestamps, session selection, and one-click app-level session drill-down (with honest hourly fallback for pre-v0.3 history)
+- Transparent Windows desktop-layer pet with 24 hand-illustrated animations (`144` frames), phased lifecycles, steady static drag & position persistence, 2-minute yawn-to-sleep, automatic `10 PM – 5 AM` late-night blanket mode, silent periodic loops, persistent speech bubbles with mouse acknowledgement, updated app/installer/tray icons, and tray controls
 - Accurate 1 Hz foreground & UWP tracking with shell exclusions and live idle-tail rollback
 - Today summary, Day/Week/Month history views (with empty/error illustrations), and Preferences
 - Local SQLite WAL storage, flush serialization, shutdown checkpoints, rolling backups, and corruption quarantine

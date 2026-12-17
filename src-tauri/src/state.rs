@@ -59,8 +59,15 @@ impl AppState {
         let db = Arc::new(Database::open(&data_dir).map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?);
         let settings = db.load_settings();
 
-        // Reconcile per-user HKCU\...\Run\Piku entry against persisted preference and current exe path
-        if let Err(err) = crate::startup::reconcile_launch_on_startup(settings.launch_on_startup) {
+        // Reconcile startup state: HKCU\...\Run for unpackaged NSIS, or sync OS StartupTask for MSIX
+        if let Some(os_enabled) = crate::startup::query_packaged_startup_enabled() {
+            if os_enabled != settings.launch_on_startup {
+                let _ = db.update_settings(AppSettingsPatch {
+                    launch_on_startup: Some(os_enabled),
+                    ..Default::default()
+                });
+            }
+        } else if let Err(err) = crate::startup::reconcile_launch_on_startup(settings.launch_on_startup) {
             eprintln!("[Piku startup] reconcile launch_on_startup failed: {err}");
         }
 

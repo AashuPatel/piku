@@ -80,6 +80,7 @@ pub fn run() {
             commands::dismiss_bubble,
             commands::get_today_summary,
             commands::get_day_detail,
+            commands::get_day_timeline,
             commands::get_week_summary,
             commands::get_month_summary,
             commands::get_settings,

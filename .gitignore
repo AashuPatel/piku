@@ -28,6 +28,12 @@ pet_state.json
 *.key
 *.pfx
 *.p12
+*.cer
+
+# Local MSIX Partner Center identity & unsigned/dev packages
+packaging/msix/store-identity.local.json
+*.msix
+*.appx
 
 # Logs and temporary files
 *.log
@@ -41,3 +47,6 @@ Thumbs.db
 desktop.ini
 .vscode/
 .idea/
+
+# Brag
+brag-output/

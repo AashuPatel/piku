@@ -1,4 +1,4 @@
-use crate::database::{PendingBucketEntry, UsageBucketKey};
+use crate::database::{PendingBucketEntry, SessionOp, UsageBucketKey};
 use chrono::{DateTime, Duration, Local, Timelike};
 use std::collections::{HashMap, VecDeque};
 
@@ -174,17 +174,26 @@ pub struct TickOutcome {
     pub state_hint_changed: Option<PetStateHint>,
 }
 
-/// Transactional batch of additions and idle-tail deductions ready for SQLite.
+/// Transactional batch of hourly additions, idle-tail deductions, and session mutations for SQLite.
 #[derive(Debug, Clone, Default)]
 pub struct FlushBatch {
     pub additions: HashMap<UsageBucketKey, PendingBucketEntry>,
     pub deductions: HashMap<UsageBucketKey, i64>,
+    pub session_ops: Vec<SessionOp>,
 }
 
 impl FlushBatch {
     pub fn is_empty(&self) -> bool {
-        self.additions.is_empty() && self.deductions.is_empty()
+        self.additions.is_empty() && self.deductions.is_empty() && self.session_ops.is_empty()
     }
+}
+
+/// Active contiguous foreground application session tracked in UTC milliseconds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ActiveSession {
+    app: AppIdentity,
+    started_at_ms: i64,
+    last_seen_at_ms: i64,
 }
 
 /// Contiguous credited usage slice `[start_ts, end_ts)` for exact idle-tail rollback.
@@ -208,10 +217,13 @@ fn retry_delay_ticks(consecutive_failures: u32) -> u8 {
 pub struct TrackerCore {
     last_tick: Option<DateTime<Local>>,
     current_app: Option<AppIdentity>,
+    active_session: Option<ActiveSession>,
+    last_closed_end_ms: i64,
     paused: bool,
     last_hint: Option<PetStateHint>,
     pending: HashMap<UsageBucketKey, PendingBucketEntry>,
     pending_deductions: HashMap<UsageBucketKey, i64>,
+    pending_session_ops: Vec<SessionOp>,
     recent_credits: VecDeque<CreditedSlice>,
     secs_since_flush: i64,
     consecutive_flush_failures: u32,
@@ -223,10 +235,13 @@ impl TrackerCore {
         Self {
             last_tick: None,
             current_app: None,
+            active_session: None,
+            last_closed_end_ms: 0,
             paused: initial_paused,
             last_hint: None,
             pending: HashMap::new(),
             pending_deductions: HashMap::new(),
+            pending_session_ops: Vec::new(),
             recent_credits: VecDeque::new(),
             secs_since_flush: 0,
             consecutive_flush_failures: 0,
@@ -235,7 +250,37 @@ impl TrackerCore {
     }
 
     pub fn has_unflushed_data(&self) -> bool {
-        !self.pending.is_empty() || !self.pending_deductions.is_empty()
+        !self.pending.is_empty()
+            || !self.pending_deductions.is_empty()
+            || !self.pending_session_ops.is_empty()
+            || self
+                .active_session
+                .as_ref()
+                .map(|s| s.last_seen_at_ms > s.started_at_ms)
+                .unwrap_or(false)
+    }
+
+    /// Close any open active session cleanly prior to application shutdown or Windows logoff.
+    pub fn finalize_for_shutdown(&mut self) {
+        self.close_active_session();
+        self.current_app = None;
+        self.last_tick = None;
+    }
+
+    fn close_active_session(&mut self) {
+        if let Some(active) = self.active_session.take() {
+            let end_ms = active.last_seen_at_ms.max(active.started_at_ms);
+            if end_ms > self.last_closed_end_ms {
+                self.last_closed_end_ms = end_ms;
+            }
+            self.pending_session_ops.push(SessionOp::Close {
+                exe_name: active.app.exe_name,
+                exe_path: active.app.exe_path,
+                display_name: active.app.display_name,
+                started_at_ms: active.started_at_ms,
+                ended_at_ms: end_ms,
+            });
+        }
     }
 
     pub fn set_paused(&mut self, paused: bool) -> TickOutcome {
@@ -245,6 +290,7 @@ impl TrackerCore {
     pub fn set_paused_at(&mut self, paused: bool, now: DateTime<Local>) -> TickOutcome {
         self.paused = paused;
         if paused {
+            self.close_active_session();
             self.current_app = None;
             self.last_tick = None;
             self.recent_credits.clear();
@@ -281,6 +327,7 @@ impl TrackerCore {
         let retry_due = self.advance_retry_countdown();
 
         if self.paused {
+            self.close_active_session();
             self.last_tick = None;
             self.current_app = None;
             self.recent_credits.clear();
@@ -298,23 +345,32 @@ impl TrackerCore {
 
         let prev_tick = self.last_tick;
         self.last_tick = Some(now);
+        let now_ms = now.timestamp() * 1000;
 
         // Compute clamped positive delta (prevents sleep/hibernate/clock-jump spikes)
         let raw_delta = prev_tick
             .map(|prev| now.timestamp() - prev.timestamp())
             .unwrap_or(0);
-        let delta_secs = if raw_delta <= 0 || raw_delta > MAX_TICK_DELTA_SECS {
+        let mut should_flush = retry_due;
+
+        let delta_secs = if raw_delta < 0 || raw_delta > MAX_TICK_DELTA_SECS {
+            // Wake from sleep/hibernate or backward OS clock adjustment:
+            // close pre-sleep session at its exact last active tick so sleep gaps are never counted.
+            if self.active_session.is_some() {
+                self.close_active_session();
+                if self.consecutive_flush_failures == 0 && self.has_unflushed_data() {
+                    should_flush = true;
+                }
+            }
             if raw_delta > MAX_TICK_DELTA_SECS {
-                // Wake from sleep or large forward jump: do not credit gap and clear rollback history
-                // so pre-sleep active work cannot be retroactively rolled back.
                 self.recent_credits.clear();
+            } else if raw_delta < 0 {
+                self.last_closed_end_ms = 0;
             }
             0
         } else {
             raw_delta
         };
-
-        let mut should_flush = retry_due;
 
         // Credit the elapsed interval to the app that was active during [prev_tick, now),
         // only when the current sample confirms the user wasn't locked/idle across the tick.
@@ -327,6 +383,12 @@ impl TrackerCore {
                     ) {
                         self.credit_interval(prev_start, delta_secs, &active_app);
                         self.secs_since_flush += delta_secs;
+                        if let Some(ref mut sess) = self.active_session {
+                            let credited_end_ms = (prev_start.timestamp() + delta_secs) * 1000;
+                            if credited_end_ms > sess.last_seen_at_ms {
+                                sess.last_seen_at_ms = credited_end_ms;
+                            }
+                        }
                     }
                 }
             }
@@ -334,11 +396,35 @@ impl TrackerCore {
 
         let hint = match sample {
             ForegroundSample::Active(app) => {
+                let same_app = self
+                    .active_session
+                    .as_ref()
+                    .map(|s| s.app.exe_name == app.exe_name)
+                    .unwrap_or(false);
                 let switched = self
                     .current_app
                     .as_ref()
                     .map(|prev| prev.exe_name != app.exe_name)
                     .unwrap_or(false);
+
+                if same_app {
+                    if let Some(ref mut sess) = self.active_session {
+                        if sess.app.exe_path.is_none() && app.exe_path.is_some() {
+                            sess.app.exe_path = app.exe_path.clone();
+                        }
+                    }
+                } else {
+                    if self.active_session.is_some() {
+                        self.close_active_session();
+                    }
+                    let start_ms = now_ms.max(self.last_closed_end_ms);
+                    self.active_session = Some(ActiveSession {
+                        app: app.clone(),
+                        started_at_ms: start_ms,
+                        last_seen_at_ms: start_ms,
+                    });
+                }
+
                 if switched && self.consecutive_flush_failures == 0 && self.has_unflushed_data() {
                     should_flush = true;
                 }
@@ -350,8 +436,37 @@ impl TrackerCore {
                 }
             }
             ForegroundSample::Idle { idle_secs } => {
+                let clamped_idle = idle_secs.min(MAX_IDLE_ROLLBACK_SECS) as i64;
+                let idle_start_ms = (now.timestamp() - clamped_idle) * 1000;
                 let rolled_back = self.rollback_idle_tail(now.timestamp(), idle_secs);
-                if (self.current_app.is_some() || rolled_back)
+                let had_active = self.current_app.is_some() || self.active_session.is_some();
+
+                if let Some(active) = self.active_session.take() {
+                    let close_end_ms = active.last_seen_at_ms.min(idle_start_ms);
+                    let final_end_ms = close_end_ms.max(active.started_at_ms);
+                    if final_end_ms > self.last_closed_end_ms {
+                        self.last_closed_end_ms = final_end_ms;
+                    }
+                    self.pending_session_ops.push(SessionOp::Close {
+                        exe_name: active.app.exe_name,
+                        exe_path: active.app.exe_path,
+                        display_name: active.app.display_name,
+                        started_at_ms: active.started_at_ms,
+                        ended_at_ms: final_end_ms,
+                    });
+                }
+
+                if clamped_idle > 0 && (rolled_back || had_active) {
+                    self.pending_session_ops.push(SessionOp::TrimIdleTail {
+                        idle_start_ms,
+                        now_ms,
+                    });
+                    if self.last_closed_end_ms > idle_start_ms {
+                        self.last_closed_end_ms = idle_start_ms;
+                    }
+                }
+
+                if (had_active || rolled_back)
                     && self.consecutive_flush_failures == 0
                     && self.has_unflushed_data()
                 {
@@ -361,7 +476,9 @@ impl TrackerCore {
                 PetStateHint::IdleSleep
             }
             ForegroundSample::Locked => {
-                if self.current_app.is_some()
+                let had_active = self.current_app.is_some() || self.active_session.is_some();
+                self.close_active_session();
+                if had_active
                     && self.consecutive_flush_failures == 0
                     && self.has_unflushed_data()
                 {
@@ -373,7 +490,9 @@ impl TrackerCore {
             ForegroundSample::SelfOrExcluded | ForegroundSample::None => {
                 // Do not count Piku itself, shell chrome, or unresolved transitional frames,
                 // while keeping Piku awake (or cozy during late-night hours) unless inactive >= 2 min.
-                if self.current_app.is_some()
+                let had_active = self.current_app.is_some() || self.active_session.is_some();
+                self.close_active_session();
+                if had_active
                     && self.consecutive_flush_failures == 0
                     && self.has_unflushed_data()
                 {
@@ -538,9 +657,22 @@ impl TrackerCore {
     pub fn take_flush_batch(&mut self) -> FlushBatch {
         self.secs_since_flush = 0;
         self.ticks_until_retry = 0;
+        let mut session_ops = std::mem::take(&mut self.pending_session_ops);
+        if let Some(ref active) = self.active_session {
+            if active.last_seen_at_ms > active.started_at_ms {
+                session_ops.push(SessionOp::UpsertOpen {
+                    exe_name: active.app.exe_name.clone(),
+                    exe_path: active.app.exe_path.clone(),
+                    display_name: active.app.display_name.clone(),
+                    started_at_ms: active.started_at_ms,
+                    last_seen_at_ms: active.last_seen_at_ms,
+                });
+            }
+        }
         FlushBatch {
             additions: std::mem::take(&mut self.pending),
             deductions: std::mem::take(&mut self.pending_deductions),
+            session_ops,
         }
     }
 
@@ -561,6 +693,11 @@ impl TrackerCore {
                 self.apply_bucket_deduction(k, secs);
             }
         }
+        if !failed.session_ops.is_empty() {
+            let mut merged = failed.session_ops;
+            merged.append(&mut self.pending_session_ops);
+            self.pending_session_ops = merged;
+        }
         if self.has_unflushed_data() {
             self.consecutive_flush_failures = self.consecutive_flush_failures.saturating_add(1);
             self.ticks_until_retry = retry_delay_ticks(self.consecutive_flush_failures);
@@ -577,6 +714,7 @@ impl TrackerCore {
         self.restore_failed_flush(FlushBatch {
             additions: failed,
             deductions: HashMap::new(),
+            session_ops: Vec::new(),
         });
     }
 

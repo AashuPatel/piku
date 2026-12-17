@@ -1583,3 +1583,698 @@ button:focus-visible {
   font-weight: 500;
   color: var(--color-text-secondary);
 }
+
+/* --- v0.3: Scroll-Scrubbed Collapsible 24-Hour Activity Clock & App Drill-Down --- */
+.clock-card {
+  --p: 0;
+  position: relative;
+  background: var(--color-surface);
+  border: 1px solid var(--color-outline);
+  border-radius: 18px;
+  height: calc(246px - 182px * var(--p));
+  padding: 10px 14px;
+  box-shadow: var(--shadow-card);
+  margin-bottom: 10px;
+  flex-shrink: 0;
+  overflow: hidden;
+  will-change: height;
+}
+
+.clock-card-header {
+  position: relative;
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  opacity: clamp(0, 1 - var(--p) * 2.4, 1);
+  transform: translateY(calc(-10px * var(--p)));
+  will-change: opacity, transform;
+}
+
+.clock-card.is-collapsed-interactive .clock-card-header {
+  pointer-events: none;
+}
+
+.clock-date-inline {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.clock-date-heading {
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: -0.015em;
+  color: var(--color-text);
+  line-height: 1.2;
+}
+
+.clock-info-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.clock-info-btn {
+  width: 19px;
+  height: 19px;
+  border-radius: var(--radius-pill);
+  background: var(--color-surface-soft);
+  border: 1px solid var(--color-outline);
+  color: var(--color-text-secondary);
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition:
+    background-color var(--motion-fast) ease,
+    color var(--motion-fast) ease;
+}
+
+.clock-info-btn:hover,
+.clock-info-btn:focus-visible {
+  background: var(--color-lime);
+  color: var(--color-text);
+}
+
+.clock-info-popover {
+  position: absolute;
+  top: calc(100% + 7px);
+  left: -8px;
+  z-index: 20;
+  width: 230px;
+  padding: 8px 11px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-outline);
+  border-radius: var(--radius-sm);
+  box-shadow: 0 8px 22px rgba(69, 69, 61, 0.13);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.38;
+  color: var(--color-text-secondary);
+  text-align: left;
+}
+
+.clock-date-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 3px;
+  background: var(--color-surface-soft);
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--color-outline);
+}
+
+.clock-step-btn {
+  width: 24px;
+  height: 22px;
+  border-radius: var(--radius-pill);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-text);
+  transition:
+    background-color var(--motion-fast) ease,
+    opacity var(--motion-fast) ease,
+    transform var(--motion-fast) ease;
+}
+
+.clock-step-btn:hover:not(:disabled) {
+  background: var(--color-surface);
+}
+
+.clock-step-btn:active:not(:disabled) {
+  transform: scale(0.92);
+}
+
+.clock-step-btn:disabled {
+  opacity: 0.32;
+  cursor: default;
+}
+
+/* Smoothly scales from 200x200 centered dial -> 44x44 mini donut in left slot */
+.clock-stage {
+  position: absolute;
+  z-index: 1;
+  left: calc(50% * (1 - var(--p)) + 34px * var(--p));
+  top: calc(139px * (1 - var(--p)) + 32px * var(--p));
+  width: 200px;
+  height: 200px;
+  transform-origin: center center;
+  transform: translate(-50%, -50%) scale(calc(1 - 0.78 * var(--p)));
+  user-select: none;
+  will-change: transform, left, top;
+}
+
+.clock-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.clock-svg.is-pointer,
+.clock-card.is-collapsed-interactive .clock-svg {
+  cursor: pointer;
+}
+
+.clock-ticks-group {
+  opacity: clamp(0, 1 - var(--p) * 2.2, 1);
+}
+
+.clock-base-track {
+  stroke-width: calc(10.5 + 11.5 * var(--p));
+}
+
+.clock-arc-segment {
+  stroke-width: calc(10.5 + 11.5 * var(--p));
+  transition: opacity var(--motion-fast) ease;
+}
+
+.clock-arc-segment.is-focused {
+  stroke-width: calc(12.2 + 11.5 * var(--p));
+}
+
+.clock-hover-dot {
+  pointer-events: none;
+  filter: drop-shadow(0 1px 3px rgba(69, 69, 61, 0.22));
+}
+
+.clock-cardinal-label {
+  font-family: var(--font-family);
+  font-size: 9.5px;
+  font-weight: 700;
+  fill: var(--color-text-secondary);
+  letter-spacing: 0.01em;
+  opacity: clamp(0, 1 - var(--p) * 2.5, 1);
+}
+
+.clock-center-readout {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  padding: 32px;
+  text-align: center;
+  opacity: clamp(0, 1 - var(--p) * 2.8, 1);
+  will-change: opacity;
+}
+
+.clock-card.is-collapsed-interactive .clock-center-pill {
+  pointer-events: none;
+}
+
+.clock-center-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 112px;
+  padding: 3px 9px;
+  margin-bottom: 3px;
+  background: var(--color-surface-soft);
+  border: 1px solid var(--color-outline);
+  border-radius: var(--radius-pill);
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--color-text);
+  pointer-events: auto;
+  transition:
+    background-color var(--motion-fast) ease,
+    transform var(--motion-fast) ease;
+}
+
+.clock-center-pill.is-clickable {
+  cursor: pointer;
+}
+
+.clock-center-pill.is-clickable:hover {
+  background: var(--color-week-selected);
+}
+
+.clock-pill-icon-img {
+  width: 13px;
+  height: 13px;
+  border-radius: 3px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+
+.clock-pill-icon-fallback {
+  width: 13px;
+  height: 13px;
+  border-radius: 4px;
+  background: var(--color-lime);
+  color: var(--color-text);
+  font-size: 8.5px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.clock-pill-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--color-mint);
+  flex-shrink: 0;
+}
+
+.clock-pill-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.clock-center-total {
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: -0.025em;
+  line-height: 1.1;
+  color: var(--color-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.clock-center-sub {
+  margin-top: 1px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+  line-height: 1.2;
+  max-width: 118px;
+}
+
+.clock-legacy-tag {
+  margin-top: 3px;
+  padding: 1.5px 6px;
+  border-radius: var(--radius-pill);
+  background: var(--color-surface-soft);
+  font-size: 9px;
+  font-weight: 700;
+  color: var(--color-text-secondary);
+}
+
+/* Collapsed Horizontal Summary (cross-fades in beside the 44px mini donut ring) */
+.clock-collapsed-summary {
+  position: absolute;
+  z-index: 5;
+  left: 68px;
+  right: 12px;
+  top: 50%;
+  transform: translateY(calc(-50% + 8px * (1 - var(--p))));
+  opacity: clamp(0, (var(--p) - 0.62) * 2.8, 1);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  pointer-events: none;
+  will-change: opacity, transform;
+}
+
+.clock-card.is-collapsed-interactive .clock-collapsed-summary {
+  pointer-events: auto;
+}
+
+.clock-collapsed-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.clock-collapsed-top {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.clock-collapsed-time {
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--color-text);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  flex-shrink: 0;
+}
+
+.clock-collapsed-app {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.clock-collapsed-date {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.clock-expand-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: var(--radius-pill);
+  background: var(--color-surface-soft);
+  border: 1px solid var(--color-outline);
+  color: var(--color-text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition:
+    background-color var(--motion-fast) ease,
+    color var(--motion-fast) ease,
+    transform var(--motion-fast) ease;
+}
+
+.clock-expand-btn:hover {
+  background: var(--color-surface);
+  color: var(--color-text);
+}
+
+.clock-expand-btn:active {
+  transform: scale(0.92);
+}
+
+.clock-tooltip {
+  position: absolute;
+  z-index: 20;
+  transform: translate(-50%, -100%);
+  padding: 6px 11px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-outline);
+  border-radius: var(--radius-md);
+  box-shadow: 0 8px 22px rgba(69, 69, 61, 0.12);
+  pointer-events: none;
+  text-align: center;
+  white-space: nowrap;
+  max-width: 224px;
+}
+
+.clock-tooltip.is-below {
+  transform: translate(-50%, 0%);
+}
+
+.clock-tooltip-time {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: var(--color-text);
+  line-height: 1.2;
+}
+
+.clock-tooltip-detail {
+  margin-top: 2px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.history-skeleton-card.is-clock {
+  height: 246px;
+}
+
+.history-list-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  padding: 0 2px;
+}
+
+.history-list-title {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--color-text);
+  letter-spacing: -0.01em;
+}
+
+/* Elevated individual app cards in Activity Journal Day tab */
+.history-app-card-list {
+  list-style: none;
+  margin: 0;
+  padding: 0 3px 2px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.history-app-card-row {
+  width: 100%;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 8px 11px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-outline);
+  border-radius: 14px;
+  box-shadow: 0 1px 4px rgba(80, 75, 60, 0.035);
+  text-align: left;
+  transition:
+    background-color var(--motion-fast) ease,
+    border-color var(--motion-fast) ease,
+    box-shadow var(--motion-fast) ease,
+    transform var(--motion-fast) ease;
+}
+
+.history-app-card-row:hover {
+  background: var(--color-week-selected);
+  border-color: #D2DCC4;
+  box-shadow: 0 3px 10px rgba(80, 75, 60, 0.06);
+}
+
+.history-app-card-row:active {
+  transform: scale(0.99);
+}
+
+.history-app-card-row .today-app-icon-wrap {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+}
+
+.history-app-card-row .today-app-main {
+  gap: 5px;
+}
+
+.history-app-card-row .today-app-name {
+  font-size: 13px;
+}
+
+.history-app-card-row .today-app-time {
+  font-size: 12.5px;
+}
+
+.history-app-card-row .today-bar-track {
+  height: 5px;
+}
+
+/* Interactive clickable app rows (Today view) */
+.history-app-scroll {
+  overflow-x: hidden;
+}
+
+.today-app-row.is-interactive {
+  width: 100%;
+  box-sizing: border-box;
+  text-align: left;
+  padding: 2px 6px;
+  border-radius: var(--radius-sm);
+  transition:
+    background-color var(--motion-fast) ease,
+    transform var(--motion-fast) ease;
+}
+
+.today-app-row.is-interactive:hover {
+  background: var(--color-surface);
+}
+
+.today-app-row.is-interactive:active {
+  transform: scale(0.99);
+}
+
+.today-app-time-chevron {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.today-app-chevron {
+  color: var(--color-text-secondary);
+  opacity: 0.65;
+  transition: transform var(--motion-fast) ease, opacity var(--motion-fast) ease;
+}
+
+.today-app-row.is-interactive:hover .today-app-chevron {
+  opacity: 1;
+  transform: translateX(1px);
+}
+
+/* Application Session Drill-Down */
+.history-drill-region {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.history-drill-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-bottom: 8px;
+}
+
+.history-drill-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px 4px 7px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-outline);
+  border-radius: var(--radius-pill);
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--color-text);
+  transition:
+    background-color var(--motion-fast) ease,
+    transform var(--motion-fast) ease;
+}
+
+.history-drill-back:hover {
+  background: var(--color-surface-soft);
+}
+
+.history-drill-back:active {
+  transform: scale(0.97);
+}
+
+.history-drill-summary {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--color-text-secondary);
+}
+
+.history-session-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.history-session-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 11px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-outline);
+  border-radius: var(--radius-sm);
+  text-align: left;
+  transition:
+    background-color var(--motion-fast) ease,
+    border-color var(--motion-fast) ease,
+    transform var(--motion-fast) ease;
+}
+
+.history-session-row:not(.is-static):hover {
+  background: var(--color-week-selected);
+  border-color: var(--color-today-ring);
+}
+
+.history-session-row.is-selected {
+  background: var(--color-week-selected);
+  border-color: var(--color-today-ring);
+  box-shadow: 0 2px 8px rgba(118, 166, 141, 0.14);
+}
+
+.history-session-row.is-static {
+  cursor: default;
+}
+
+.history-session-swatch {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-pill);
+  flex-shrink: 0;
+}
+
+.history-session-range {
+  flex: 1;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--color-text);
+}
+
+.history-session-dur {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--color-text-secondary);
+  flex-shrink: 0;
+}
+
+.history-live-tag {
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: var(--color-lime);
+  color: var(--color-text);
+  font-size: 9.5px;
+  font-weight: 800;
+}
+
+.history-clip-tag {
+  padding: 1px 5px;
+  border-radius: var(--radius-pill);
+  background: var(--color-surface-soft);
+  color: var(--color-text-secondary);
+  font-size: 9.5px;
+  font-weight: 700;
+}
+
+.history-drill-legacy {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  flex: 1;
+}
+
+.history-legacy-note {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 11px;
+  background: var(--color-surface-soft);
+  border-radius: var(--radius-sm);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+  line-height: 1.35;
+}

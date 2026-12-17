@@ -62,6 +62,19 @@ export function formatDayHeading(iso: string): string {
   }).format(d);
 }
 
+/** Matches reference header format: "Today, Dec 17" / "Yesterday, Dec 16" / "Tue, Dec 15". */
+export function formatSelectedDateLine(iso: string, todayIso: string): string {
+  const d = parseIsoDate(iso);
+  if (!d) return iso;
+  const monthDay = new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+  }).format(d);
+  if (iso === todayIso) return `Today, ${monthDay}`;
+  if (iso === addDaysIso(todayIso, -1)) return `Yesterday, ${monthDay}`;
+  return formatDayHeading(iso);
+}
+
 export function formatWeekRange(startIso: string, endIso: string): string {
   const s = parseIsoDate(startIso);
   const e = parseIsoDate(endIso);
